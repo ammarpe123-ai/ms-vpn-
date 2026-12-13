@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>پنل مدیریت Customer VPN</title>
+<style>
+:root{color-scheme:dark;font-family:Tahoma,Arial,sans-serif;background:#0a1020;color:#f4f7fb}
+*{box-sizing:border-box}body{margin:0;padding:24px;max-width:980px;margin-inline:auto}
+header{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:24px}
+h1{font-size:22px;margin:0;color:#57d6b2}.muted{color:#9baac2;font-size:13px}
+.card{background:#141e32;border:1px solid #26344c;border-radius:18px;padding:18px;margin:14px 0}
+input,select,textarea,button{font:inherit;border-radius:10px;padding:12px;border:1px solid #34445f;background:#0e1728;color:#fff;width:100%;margin:5px 0}
+textarea{min-height:110px;direction:ltr;text-align:left}button{background:#57d6b2;color:#07121d;border:0;font-weight:bold;cursor:pointer}
+button.secondary{background:#29364d;color:#fff}button:disabled{opacity:.5}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px}
+.server{padding:14px;border:1px solid #34445f;border-radius:12px;margin:8px 0}
+.server strong{display:block;margin-bottom:6px}.status{color:#57d6b2;font-size:12px}
+#message{white-space:pre-wrap;min-height:20px;color:#ffd18a}
+.hidden{display:none}
+</style>
+</head>
+<body>
+<header><div><h1>Customer VPN</h1><div class="muted">پنل مدیریت آزمایشی</div></div><button id="refresh" class="secondary" style="width:auto">بروزرسانی</button></header>
+<section class="card">
+<h3>ورود مدیر</h3>
+<p class="muted">توکن مدیر فقط در حافظه همین صفحه نگهداری می‌شود و ذخیره دائمی نمی‌شود.</p>
+<input id="token" type="password" autocomplete="off" placeholder="ADMIN یا OWNER Bearer token">
+<button id="login">ورود و دریافت فهرست سرورها</button>
+<div id="message"></div>
+</section>
+<section id="panel" class="hidden">
+<div class="card"><h3>سرورها</h3><div id="servers" class="muted">هنوز داده‌ای دریافت نشده است.</div></div>
+<div class="card">
+<h3>تقسیم خودکار سرورهای رایگان و پولی</h3>
+<p class="muted">درصد رایگان از میان سرورهای فعال و بر اساس ترتیب ثبت سرورها محاسبه می‌شود. تغییر این مقدار، دسته‌بندی همه سرورهای فعال را دوباره تنظیم می‌کند.</p>
+<div id="allocationSummary" class="status">در حال دریافت آمار...</div>
+<div class="grid">
+<input id="freePercent" type="number" min="0" max="100" step="1" value="20" placeholder="درصد رایگان">
+<button id="saveAllocation">ذخیره درصد و بازتوزیع</button>
+</div>
+</div>
+<div class="card">
+<h3>مدیریت اشتراک مشتری</h3>
+<p class="muted">شناسه داخلی مشتری را وارد کنید. تاریخ پایان اختیاری و به‌صورت زمان Unix برحسب ثانیه است؛ خالی یعنی اشتراک بدون تاریخ انقضا که فقط مدیر می‌تواند لغو کند.</p>
+<input id="subscriptionUserId" maxlength="128" placeholder="شناسه داخلی مشتری">
+<input id="subscriptionExpiry" type="number" min="1" placeholder="زمان پایان Unix (اختیاری)">
+<select id="subscriptionActive"><option value="true">فعال‌سازی اشتراک</option><option value="false">لغو اشتراک</option></select>
+<button id="saveSubscription">ثبت وضعیت اشتراک</button>
+</div>
+<div class="card">
+<h3>افزودن سرور</h3>
+<p class="muted">دسته‌بندی رایگان/پولی دستی نیست: سرور به‌صورت خودکار بر اساس درصد تخصیص و ترتیب شناسه دسته‌بندی می‌شود.</p>
+<form id="serverForm">
+<div class="grid">
+<input name="name" required maxlength="80" placeholder="نام سرور">
+<input name="protocol" required placeholder="پروتکل (مثلاً vless)">
+<input name="region" required placeholder="منطقه">
+</div>
+<textarea name="config" required maxlength="65536" placeholder="پیکربندی sing-box / config"></textarea>
+<button type="submit">ثبت سرور</button>
+</form>
+</div>
+</section>
+<script>
+(() => {
+ let token = "";
+ const $ = (id) => document.getElementById(id);
+ const message = (text) => { $("message").textContent = text; };
+ async function api(path, options={}) {
+   const response = await fetch(path, { ...options, headers: {
+     "Authorization": "Bearer " + token,
+     ...(options.body ? {"Content-Type":"application/json"} : {}),
+     ...(options.headers || {})
+   }});
+   const data = await response.json().catch(() => ({}));
+   if (!response.ok) throw new Error(data.detail || ("HTTP " + response.status));
+   return data;
+ }
+ async function refresh() {
+   const [servers, allocation] = await Promise.all([
+     api("/v1/admin/servers"), api("/v1/admin/allocation")
+   ]);
+   $("freePercent").value = allocation.free_percent;
+   $("allocationSummary").textContent =
+     "فعال: " + allocation.total + " · رایگان: " + allocation.free +
+     " · پولی: " + allocation.paid + " · سهم رایگان: " + allocation.free_percent + "%";
+   const root = $("servers"); root.replaceChildren();
+   if (!servers.length) { root.textContent = "سروری ثبت نشده است."; return; }
+   for (const server of servers) {
+     const enabled = server.enabled !== false;
+const card = document.createElement("div"); card.className = "server";
+     const title = document.createElement("strong"); title.textContent = server.name + " · " + server.region;
+     const detail = document.createElement("div"); detail.className = "muted";
+     detail.textContent = server.protocol.toUpperCase() + " · " + (server.is_free ? "رایگان" : "پولی") + " · " + (enabled ? "در فهرست مشتری" : "غیرفعال");
+     const state = document.createElement("span"); state.className = enabled ? "status" : "muted"; state.textContent = enabled ? "فعال" : "غیرفعال";
+     const toggle = document.createElement("button"); toggle.className = "secondary"; toggle.textContent = enabled ? "غیرفعال‌سازی" : "فعال‌سازی مجدد";
+     toggle.addEventListener("click", async () => {
+       try { await api("/v1/admin/servers/" + server.id + "/enabled?enabled=" + (!enabled), {method:"PATCH"}); await refresh(); }
+       catch(e) { message(e.message); }
+     });
+     card.append(title, detail, state, toggle); root.append(card);
+   }
+ }
+ $("login").addEventListener("click", async () => {
+   token = $("token").value.trim();
+   try { await refresh(); $("panel").classList.remove("hidden"); message("ورود موفق"); }
+   catch(e) { token = ""; message("ورود ناموفق: " + e.message); }
+ });
+ $("saveAllocation").addEventListener("click", async () => {
+   const percent = Number($("freePercent").value);
+   if (!Number.isInteger(percent) || percent < 0 || percent > 100)
+     return message("درصد باید عدد صحیح بین صفر تا صد باشد");
+   if (!confirm("با این تغییر، دسته‌بندی تمام سرورهای فعال دوباره تنظیم می‌شود. ادامه می‌دهید؟"))
+     return;
+   try {
+     const result = await api("/v1/admin/allocation", {
+       method:"PUT", body:JSON.stringify({free_percent:percent})
+     });
+     $("allocationSummary").textContent =
+       "فعال: " + result.total + " · رایگان: " + result.free +
+       " · پولی: " + result.paid + " · سهم رایگان: " + result.free_percent + "%";
+     await refresh();
+     message("تقسیم سرورها با موفقیت بروزرسانی شد");
+   } catch(e) { message("تغییر سهمیه ناموفق: " + e.message); }
+ });
+ $("saveSubscription").addEventListener("click", async () => {
+   const userId = $("subscriptionUserId").value.trim();
+   const expiryText = $("subscriptionExpiry").value.trim();
+   if (!userId) return message("شناسه مشتری را وارد کنید");
+   const payload = {
+     active: $("subscriptionActive").value === "true",
+     expires_at: expiryText ? Number(expiryText) : null
+   };
+   if (expiryText && (!Number.isSafeInteger(payload.expires_at) || payload.expires_at <= 0))
+     return message("زمان پایان باید عدد صحیح مثبت برحسب Unix باشد");
+   try {
+     await api("/v1/admin/users/" + encodeURIComponent(userId) + "/subscription", {
+       method:"POST", body:JSON.stringify(payload)
+     });
+     message("وضعیت اشتراک مشتری ثبت شد");
+   } catch(e) { message("ثبت اشتراک ناموفق: " + e.message); }
+ });
+ $("refresh").addEventListener("click", async () => {
+   if (!token) return message("ابتدا وارد شوید");
+   try { await refresh(); message("فهرست بروزرسانی شد"); } catch(e) { message(e.message); }
+ });
+ $("serverForm").addEventListener("submit", async (event) => {
+   event.preventDefault();
+   const form = new FormData(event.currentTarget);
+   const payload = {
+     name: form.get("name"), protocol: form.get("protocol"),
+     region: form.get("region"), config: form.get("config"),
+      enabled: true
+   };
+   try {
+     await api("/v1/admin/servers", {method:"POST", body:JSON.stringify(payload)});
+     event.currentTarget.reset(); await refresh(); message("سرور ثبت شد");
+   } catch(e) { message("ثبت ناموفق: " + e.message); }
+ });
+})();
+</script>
+</body></html>

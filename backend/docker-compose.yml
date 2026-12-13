@@ -1,0 +1,16 @@
+services:
+  api:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      DATABASE_PATH: /srv/data/customer_vpn.sqlite3
+      OWNER_TOKEN: ${OWNER_TOKEN:?set OWNER_TOKEN}
+      ADMIN_TOKEN: ${ADMIN_TOKEN:?set ADMIN_TOKEN}
+      USER_TOKEN: ${USER_TOKEN:?set USER_TOKEN}
+      USER_TOKENS_JSON: ${USER_TOKENS_JSON:-}
+    volumes:
+      - vpn_data:/srv/data
+    restart: unless-stopped
+volumes:
+  vpn_data:
