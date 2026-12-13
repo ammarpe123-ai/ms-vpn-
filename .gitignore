@@ -1,0 +1,24 @@
+*.iml
+.gradle/
+.idea/
+local.properties
+.DS_Store
+build/
+**/build/
+captures/
+.externalNativeBuild/
+.cxx/
+*.jks
+*.keystore
+.env
+.env.*
+secrets/
+*.conf
+*.json
+!google-services.json.example
+
+# Local build and test artifacts
+.kotlin/
+__pycache__/
+*.pyc
+backend/data/
