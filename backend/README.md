@@ -135,3 +135,23 @@ Android instrumentation tests; it is not run in environments without an emulator
 - No real VPN server or device data-plane test has been performed here.
 - `/docs` and `/admin` are exposed by the app unless a reverse proxy restricts them.
 - Do not expose raw configs, tokens, or `USER_TOKENS_JSON` in logs or responses.
+
+## Payments
+
+There is no live payment integration. `app/payments.py` defines a provider-neutral
+`PaymentProvider` protocol, a fail-closed `UnconfiguredPaymentProvider`, and
+`require_paid_event()` for amount/currency/status checks. No API route exposes it, so no
+request can pretend to verify a payment. Subscriptions are granted manually by an
+OWNER/ADMIN with `POST /v1/admin/users/{user_id}/subscription`.
+
+To integrate a gateway: implement the protocol with real signature verification over the
+raw webhook body, persist provider event IDs for idempotency, and grant the subscription
+transactionally only after `require_paid_event()` passes. Keep provider keys in the
+deployment secret store, never in this repository.
+
+## Tests
+
+```bash
+PYTHONPATH=. pytest -q
+# 177 passed (API, config-security, and payment-interface tests)
+```

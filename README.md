@@ -8,6 +8,20 @@ an explicit placeholder because no verified email, phone, website, or social acc
 It never displays invented contact values. The Android application ID remains `ir.customer.vpn`
 so existing installs keep their identity and data; only the display name and UI branding changed.
 
+## Repository status (2026-12-25)
+
+Reconnaissance of this public snapshot found that five source files referenced by the
+committed code and tests were absent: `tunnel/CustomerVpnService.kt`,
+`tunnel/VpnStatus.kt`, `tunnel/VpnStatusGuard.kt`, `tunnel/EgressVerifier.kt`, and
+`api/ConnectivityProbe.kt`. The project did not compile. They are implemented on the
+dedicated branch `fix/restore-vpn-service-build` against the pinned libbox 1.14.4 API
+(verified by AAR and `libbox.so` hashes), without changing the intended architecture.
+See `MIGRATION_STATUS.md` for the snapshot provenance and the restoration boundary.
+
+This restoration makes the code build and the state machine testable. It does **not**
+claim a live tunnel, proxy egress, or internet access: those still require one
+authorized configuration on a physical device or emulator with network access.
+
 ## Build and test
 
 ```bash
@@ -86,7 +100,13 @@ testing and never publish the unsigned release APK.
   Shadowsocks (AEAD SIP002 and legacy links). It selects the first convertible supported entry
   in a mixed subscription. ShadowTLS is accepted in managed sing-box JSON only because there is
   no standard ShadowTLS share-link scheme.
-- Android `VpnService` host is connected to the libbox CommandServer/PlatformInterface and establishes a TUN descriptor.
+- `tunnel/CustomerVpnService.kt` is the real Android host: a foreground `VpnService`
+  that owns a single process-wide libbox core (`CoreGate`), a bounded startup watchdog,
+  a libbox `CommandServer`/`PlatformInterface`, TUN creation from `TunOptions`,
+  default-interface monitoring, socket protection for outbound dials, signature-protected
+  status broadcasts, and teardown on timeout, disconnect, revoke, and destroy.
+- A libbox start that returns after the deadline is never adopted. A success without an
+  observed Android TUN is a failure. Both facts are required before tunnel-established.
 - The Compose UI has four primary destinations: Home, Servers, Subscription, and Account.
   It consumes a canonical connection state (disconnected, connecting, tunnel-established,
   traffic-verified, failed). The service publishes tunnel-established only after the core started
@@ -95,6 +115,11 @@ testing and never publish the unsigned release APK.
   `GET /v1/account/status` endpoint. Expiry and the 90-minute cumulative free allowance are enforced
   by the backend, not by the device clock.
 - Managed (API-backed) connections run a bounded, authenticated reachability probe after tunnel-established and surface the result as "API reachable" (wire code `api_reachable`) while keeping the tunnel-established state. The probe never publishes traffic-verified.
+- Managed connections acquire a server-issued session lease before the tunnel is reported
+  usable, heartbeat every 30 seconds, and stop the lease on disconnect. A rejected or
+  expired lease fails the tunnel closed with `session_unverified` rather than running
+  without server-side allowance enforcement. Manually imported configs have no API
+  credential and remain outside this enforcement path.
 - CI runs JVM unit tests, lint, backend tests, assembles ABI-specific debug APKs and unsigned
   release APKs, and uploads them as workflow artifacts with SHA-256 files. It does not publish
   a public release or tag.
@@ -218,66 +243,61 @@ The response is `Cache-Control: no-store` and contains no config, token, or inte
 The Android Subscription screen displays these server-authoritative values and labels them as the
 last server reading, so a device clock change cannot reset or extend the allowance.
 
-## Verification status (2026-12-14)
+## Verification status (2026-12-25)
 
-Branch `feature/ms-vpn-complete-20261214`, based on `fix/dns-resolve-egress-20261208`
-at `1f39a7e`. The base branch was not modified.
-
-Commands actually run in this environment:
+Branch `fix/restore-vpn-service-build`, based on public `main` at `1184d75`. The base
+branch was not modified. Commands were run with Temurin JDK 17 and Android SDK 36.
 
 ```bash
-./gradlew --no-daemon :app:testDebugUnitTest :app:lintDebug \
+./gradlew --no-daemon clean :app:testDebugUnitTest :app:lintDebug \
   :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease
-# BUILD SUCCESSFUL; 250 JVM tests, 0 failures, 0 errors, 0 skipped
+# BUILD SUCCESSFUL
+# JVM tests: 238, 0 failures, 0 errors, 0 skipped
 # lint: 0 errors, 8 dependency/version warnings
 
 cd backend && PYTHONPATH=. pytest -q
-# 172 passed
+# 177 passed
 
 ./tools/verify-libbox-artifact.sh
-# AAR and all four libbox.so hashes match tools/libbox-artifact.json
+# AAR (d2685924...) and all four libbox.so hashes match tools/libbox-artifact.json
 
-OWNER_TOKEN=test-only-token docker compose config
-# valid configuration; the Docker daemon was unavailable, so no image was built here
-```
-
-A local Uvicorn smoke test was also run with a temporary SQLite database:
-
-```text
-GET /health        -> {"status":"ok"}
-GET /health/ready  -> {"status":"ready","database":"ok","schema_version":2}
-POST /v1/admin/tokens -> 200, raw token returned once
-GET /v1/account/status -> 200, no config or identity fields
-GET /v1/servers -> 200, empty catalogue
+OWNER_TOKEN=config-check-token docker compose config
+# exit 0, valid configuration; no image was built because the Docker daemon is unavailable
 ```
 
 Instrumented tests compiled into `app-debug-androidTest.apk` but were **not executed**:
-this environment has no `/dev/kvm` and no Android emulator/system image. Therefore the native
-`Libbox.checkConfig` smoke tests for VLESS, Trojan, VMess, and Shadowsocks are written and
-compiled but unrun here. No real tunnel, DNS egress, public IP change, or internet traffic was
-validated. CI contains a separate emulator job for those tests; its result is reported on the
-PR/run, not assumed here.
+this environment has no `/dev/kvm` and no Android emulator/system image. The native
+`Libbox.checkConfig`/`hasTunInbound` smoke tests, the service start-up gate tests, the
+TUN establishment test, and the startup-deadline test are written and compiled but unrun
+here. CI has a separate emulator job; its result is reported on that run, not assumed here.
+No real tunnel, DNS egress, public IP change, or internet traffic was validated.
 
 APK SHA-256 (debug, installable for testing):
 
 | ABI | SHA-256 |
 | --- | --- |
-| arm64-v8a | `6fb9b82a12e2a0157a69bf44338fe02937f821b0b9bada96e22cbda3b2c6df41` |
-| armeabi-v7a | `d6004697a7d72eb0f3847694abfbaf0ad21554cdb4495a01eb50b14f91cb5c53` |
-| x86_64 | `d56119c3476dac0f0b5bac87dfcdf826c187b4fdb000f8bf0ffc5f55f59e93ac` |
+| arm64-v8a | `eddc483e52cd1bba97943987534b01637894842594c6e229e730ed49a0802373` |
+| armeabi-v7a | `f310bd90d55fcf8e592b48d5745ee0b6b26c0780a50ff5a079c8ddf4d52cecf9` |
+| x86_64 | `810cbf67d951b435bec0dc10df8a108cb6018bb95edd9f5c325af7c0668a2627` |
+
+Instrumentation APK: `80641a59923cf6b4b0843422e537a2dbb7a7b25465c5107735686197d6961ab2`.
 
 APK SHA-256 (release, **unsigned**):
 
 | ABI | SHA-256 |
 | --- | --- |
-| arm64-v8a | `c0c0fe5192dac9ff217e1805af0fa78840929a1f2eb6c73129fc501487ff2827` |
-| armeabi-v7a | `d3a2c3ef1d4ede9765aa8d86d2f66dd4dcec18eadcdcf87ccec786746421262e` |
-| x86_64 | `b80ee6719357b5016d3e0654cdff159fa8c68bc073f0d119354a85ba7a8e8685` |
+| arm64-v8a | `bc82f76c7ce4a2bba52986cd26de298647d0783a449f8745455a4bcd1cc735d8` |
+| armeabi-v7a | `54e3283b5044bfc223dcc9710b9f7e655151ec5cb8047a4ee076abe2ca6f3afe` |
+| x86_64 | `690681a670c360720ad7c258dbfbbe7ade9f838f040256dc837cc7c050cd66c0` |
 
-The debug APK is signed with the Android Debug certificate (`CN=Android Debug`, certificate
-SHA-256 `82a9b5cc066c4427b9a11d8c54b625cd2ec81876372689fa40b32fd03db9ff03`). The release
-APK is `-unsigned` and `apksigner` reports `DOES NOT VERIFY`; it is not publishable and no
-release signing key exists in this repository. Do not upload either artifact to a store.
+The debug APK is signed with the local Android Debug certificate (`CN=Android Debug`,
+SHA-256 `f11c4d0b3e2e802d9df839a2018a44390d084b7d202ac836ace16bcbdfe6f121`; the
+certificate is machine-generated and may differ on another machine). `apksigner` reports
+`DOES NOT VERIFY` for the release APK. No release signing key exists in this repository.
+Do not upload either artifact to a store.
+
+Hashes are informational for the artifacts built in this environment and change on any
+source or toolchain change. Use the workflow's `SHA256SUMS.txt` for CI-built files.
 
 ## API reachability probe (not traffic verification)
 
@@ -468,7 +488,25 @@ A separate FastAPI backend now lives in `backend/`. It includes authenticated se
 
 The free/paid server split is managed by the backend. It defaults to 20% free and 80% paid, rounds the free count upward for small catalogues, and recalculates the enabled catalogue in stable server-ID order whenever a server is added, enabled/disabled, or the admin changes the percentage. OWNER/ADMIN can inspect counts and set the free percentage from 0 to 100; USER tokens cannot read or change this admin setting.
 
-This remains a development scaffold, not a production deployment: SQLite is single-instance only, credentials are statically provisioned through environment configuration, there is no production TLS deployment, rate limiting, audit trail, PostgreSQL migration, or automated payment integration. Do not connect real customers or production server credentials until those controls, deployment hardening, config validation, and entitlement operations are completed.
+This remains a development scaffold, not a production deployment. SQLite and the
+in-process rate limiter are single-instance choices; there is no production TLS
+deployment, PostgreSQL migration, shared limiter, catalogue rollback, or live payment
+gateway. Database-backed tokens, role checks, audit events, manual subscription grants,
+paid-config entitlement checks, and server-clock session enforcement are implemented and
+tested. Do not connect real customers or production server credentials until deployment
+hardening, TLS, backup/restore, and a verified payment provider are in place.
+
+### Payment interface (no live gateway)
+
+`backend/app/payments.py` defines a provider-neutral `PaymentProvider` protocol, a
+fail-closed `UnconfiguredPaymentProvider`, and `require_paid_event()`, which accepts only
+a verified `paid` event with the expected amount and currency. No route exposes it, no
+provider credentials exist, and nothing in this repository charges or settles money.
+Subscriptions are granted manually by an OWNER/ADMIN through
+`POST /v1/admin/users/{user_id}/subscription`. To integrate a gateway, implement the
+protocol with signature verification and idempotent event storage, then grant the
+entitlement transactionally only after `require_paid_event()` succeeds. `backend/tests/test_payments.py`
+covers the fail-closed behaviour.
 
 
 ## Android-to-API integration
