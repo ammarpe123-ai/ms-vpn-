@@ -1,6 +1,70 @@
-# Customer VPN Android
+# MS VPN (Customer VPN Android)
 
-Android VPN client prototype using Kotlin, Jetpack Compose, Android `VpnService`, and sing-box/libbox.
+Android VPN client and FastAPI/SQLite backend built with Kotlin, Jetpack Compose, Android `VpnService`, and sing-box/libbox.
+
+Product identity shown in the app: **MS VPN** by **Team Masir**, Software Development Team,
+Managed by **Ammar Shahnawazi**, Developer: **Ammar Shahnawazi**. The in-app contact section is
+an explicit placeholder because no verified email, phone, website, or social account was supplied.
+It never displays invented contact values. The Android application ID remains `ir.customer.vpn`
+so existing installs keep their identity and data; only the display name and UI branding changed.
+
+## Build and test
+
+```bash
+# Android JVM tests, lint, debug, instrumentation, and unsigned release
+./gradlew --no-daemon :app:testDebugUnitTest :app:lintDebug \
+  :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease
+
+# Backend
+cd backend
+python -m venv .venv
+. .venv/bin/activate
+pip install -r requirements.txt
+PYTHONPATH=. pytest -q
+```
+
+The debug APK is signed by the Android debug certificate and is installable for testing.
+The release APK is unsigned unless an authorized signing configuration is supplied through
+CI secrets; this repository contains no release signing key. Do not publish an unsigned APK.
+
+GitHub Actions uploads `ms-vpn-debug-apks`, `ms-vpn-instrumentation-apk`, and
+`ms-vpn-release-unsigned-apks` for each run. Download them from the run's Artifacts section.
+The emulator job is separate because hosted runners may lack reliable KVM acceleration.
+
+## Release signing
+
+No release signing key is present in this repository, and the release artifact is
+unsigned. To produce a signed release, the owner must supply an authorized keystore
+outside source control:
+
+1. Create the keystore on a trusted machine with `keytool` and store it outside the repo.
+2. Base64-encode it and add it to GitHub Actions secrets as `RELEASE_KEYSTORE_BASE64`.
+3. Add `RELEASE_STORE_PASSWORD`, `RELEASE_KEY_ALIAS`, and `RELEASE_KEY_PASSWORD` as
+   secrets. Never commit the keystore, passwords, or decoded files.
+4. Configure the Gradle release `signingConfig` to read those values from environment
+   variables at build time, or sign the unsigned APK in a controlled release job.
+5. Verify with `apksigner verify --print-certs app-release.apk` before distribution.
+
+Until those secrets and signing configuration exist, use the debug APK only for internal
+testing and never publish the unsigned release APK.
+
+## Seven-layer architecture in this repository
+
+1. **Presentation/UI** — `app/src/main/java/ir/customer/vpn/MainActivity.kt` and `ui/VpnViewModel.kt`
+   provide Home, Servers, Subscription, and Account destinations plus a secondary Debug advanced area.
+2. **Application/domain** — the ViewModel owns in-memory account, catalogue, subscription, and
+   connection state; it never persists the bearer token or configuration.
+3. **Connection management/lifecycle** — `tunnel/CustomerVpnService.kt` serialises connect,
+   disconnect, revoke, startup timeout, heartbeat expiry, and core-stop events.
+4. **VPN engine/config conversion** — `config/` parses subscriptions, converts supported share
+   links, and enforces the TLS/DNS/payload-egress policy before libbox starts.
+5. **Android network integration** — the service creates the real TUN descriptor, applies MTU,
+   routes, DNS servers, and tracks the physical default interface for libbox.
+6. **Backend/admin/account/subscription/server management** — `backend/app/main.py` and
+   `backend/admin/index.html` provide per-customer token provisioning, catalogue, entitlement,
+   session, allocation, audit, health, and account status APIs.
+7. **Security/observability** — fail-closed config validation, no-store config/account responses,
+   sanitised diagnostics, signature-protected status broadcasts, and explicit unverified-traffic states.
 
 ## Product goals
 
@@ -14,28 +78,214 @@ Android VPN client prototype using Kotlin, Jetpack Compose, Android `VpnService`
 ## Current implementation (verified in repository)
 
 - Android project configured for API 26+ and Java 17.
-- Jetpack Compose test screen accepts an HTTPS subscription URL.
+- Jetpack Compose UI provides Home, Servers, Subscription, and Account destinations; the Debug-only advanced area accepts an HTTPS subscription URL.
 - Subscription fetcher restricts requests and redirects to HTTPS, limits redirects and response size, and avoids logging bearer URLs.
 - Parser recognizes sing-box JSON and classifies VLESS, VMess, Trojan, Shadowsocks, Hysteria2, TUIC, WireGuard, SOCKS, and HTTP share-link schemes.
-- Strict converter currently converts only VLESS links using TCP, WebSocket, or gRPC, with supported TLS/Reality options. In a mixed share-link subscription it selects the first VLESS entry; other protocols remain explicitly unsupported and produce a clear error. The converter validates the UUID, host, port, TLS/Reality parameters, and transport options, and fails closed instead of silently dropping unsupported settings.
-- Android `VpnService` host is connected to the libbox CommandServer/PlatformInterface and establishes a TUN descriptor. Before MTU normalization and before native libbox validation, the service strictly validates the sing-box document: bounded size, bounded JSON nesting depth, object root, non-empty `inbounds`/`outbounds`, at least one TUN inbound, typed TUN fields, a bounded MTU, and bounded CIDR/string lists. Malformed or hostile JSON is rejected with a generic Persian message. TUN MTU values are then normalized to the mobile-safe 1280–1500 range in the sing-box document before the core starts, so the core stack and the Android interface agree.
-- CI runs JVM unit tests, assembles one universal debug APK containing every ABI, and publishes it as a prerelease. Build/test jobs run with `contents: read` and `persist-credentials: false`; only a release job triggered by a trusted push to `main` has `contents: write`, and third-party actions are pinned to commit SHAs.
-- Generated VLESS configs route application DNS through the proxy with a DoH server (`detour: proxy`). Only the proxy server's own hostname is resolved by a local bootstrap resolver; no ordinary DNS server is generated with a direct detour.
-- Egress selection uses the platform's active network only when it is a validated, non-VPN network. Otherwise it selects the best-ranked validated non-VPN network deterministically and reports no interface when none is usable.
-- The UI is a three-destination Jetpack Compose flow (connection, servers, settings) with a bottom navigation bar, a selectable server list, explicit connection-state presentation, and accessible labels/touch targets. Screen state survives rotation in a ViewModel. Pending connect material is memory-only: the API bearer token, pending config, and converted debug config are never written to `SavedStateHandle` or app files, so process recreation clears them. The UI reconciles service state on reopen, requests `POST_NOTIFICATIONS` on API 33+, updates the foreground notification after the tunnel starts, and restores the previous UI state if a disconnect command cannot be started.
-- The admin panel lists disabled servers and can re-enable them. Free/paid classification is automatic and cannot be set from the admin UI or by a client-supplied field.
+- Share-link conversion now supports VLESS (TCP/WebSocket/gRPC with TLS or Reality), Trojan
+  (TLS with TCP/WebSocket/gRPC), VMess (AEAD security, optional TLS, TCP/WebSocket/gRPC), and
+  Shadowsocks (AEAD SIP002 and legacy links). It selects the first convertible supported entry
+  in a mixed subscription. ShadowTLS is accepted in managed sing-box JSON only because there is
+  no standard ShadowTLS share-link scheme.
+- Android `VpnService` host is connected to the libbox CommandServer/PlatformInterface and establishes a TUN descriptor.
+- The Compose UI has four primary destinations: Home, Servers, Subscription, and Account.
+  It consumes a canonical connection state (disconnected, connecting, tunnel-established,
+  traffic-verified, failed). The service publishes tunnel-established only after the core started
+  and Android created a real TUN descriptor, and it never labels that state as verified internet access.
+- Subscription and free-allowance status are read from the authenticated server-side
+  `GET /v1/account/status` endpoint. Expiry and the 90-minute cumulative free allowance are enforced
+  by the backend, not by the device clock.
+- Managed (API-backed) connections run a bounded, authenticated reachability probe after tunnel-established and surface the result as "API reachable" (wire code `api_reachable`) while keeping the tunnel-established state. The probe never publishes traffic-verified.
+- CI runs JVM unit tests, lint, backend tests, assembles ABI-specific debug APKs and unsigned
+  release APKs, and uploads them as workflow artifacts with SHA-256 files. It does not publish
+  a public release or tag.
+- Managed backend server configurations currently accept proxy outbounds of VLESS, Trojan,
+  VMess, Shadowsocks, and ShadowTLS, plus the built-in routing outbounds direct, block,
+  selector, and urltest. Endpoint-based configurations (including WireGuard and Tailscale
+  endpoints), SOCKS/HTTP proxies, and other proxy families are not accepted by the managed
+  catalogue yet. This is a backend product limitation, not a statement that sing-box itself
+  cannot support those protocols.
+
+## Instrumented tests that do not need a VPN server
+
+`app/src/androidTest` runs on an emulator or device and is split by what it proves:
+
+- `config/LibboxConfigSmokeTest` calls the real native libbox `checkConfig` and
+  `hasTunInbound` on generated configs (WebSocket/TLS, plain TCP with Vision,
+  Reality/gRPC) and on a SOCKS-only config that must not be treated as a VPN config.
+- `tunnel/VpnServiceStartupTest` starts the real `CustomerVpnService` and asserts the
+  start-up gates: missing VPN consent reports `permission_denied`; malformed JSON, a
+  config without a TUN inbound, a plaintext payload, a TUN config without secure DNS,
+  and a TUN config without `auto_route` report `invalid_config`; an empty config reports
+  `invalid_config` after the service enters the foreground.
+- `tunnel/TunEstablishmentTest` starts the service with a config whose proxy points at
+  TEST-NET-1 (RFC 5737, never routed), then asserts that Android created a real TUN
+  interface with the generated MTU and that the interface disappears on disconnect.
+
+None of these tests contact a VPN server or prove that traffic reaches a proxy. A
+tunnel-traffic result still requires one authorized real configuration on a physical
+device, recorded with protocol, Android version, and sanitized diagnostics.
+
+## Real-device acceptance checklist
+
+Use only a server you are authorized to access. Never paste tokens, UUIDs, passwords, or
+full configs into an issue, screenshot, or chat.
+
+1. Install the debug APK matching the device ABI.
+2. In Account, enter an HTTPS API URL and a token provisioned for that device/customer.
+3. In Servers, refresh, select a server, and press connect. Grant Android VPN consent.
+4. Confirm Home reaches “تونل برقرار (ترافیک تأیید نشده)” and the Android VPN key is present.
+5. Browse a neutral page, then confirm DNS resolution and public IP behavior using a
+   trusted independent check. Record only the result, not credentials.
+6. Toggle Wi-Fi/mobile data and confirm the app shows the physical-network warning and the
+   service either recovers the interface or fails closed with a visible error.
+7. Disconnect and confirm the key icon disappears and the service/session is closed.
+8. Test subscription expiry, free-allowance exhaustion, server disablement, and an invalid
+   token. Each must produce an actionable error, never a false connected state.
+9. Record device model, Android version, protocol, server label, timestamps, and sanitized
+   diagnostics. Do not record raw configs or tokens.
 
 ## Not yet implemented or proven
 
 - A real customer-authorized configuration has **not** been confirmed to connect on a physical device.
-- The Compose UI receives service status broadcasts, but it does not yet distinguish a successfully established tunnel from verified end-to-end internet traffic.
+- End-to-end traffic verification is not implemented: the traffic-verified state is reserved for a real data-plane probe and is never published. The API reachability probe described below is **not** traffic verification.
 - Android network-interface discovery and best-egress monitoring are implemented through ConnectivityManager; optional PlatformInterface integrations such as local DNS transport, neighbor monitoring, and connection-owner attribution remain disabled or minimal.
-- VMess, Trojan, Shadowsocks, Hysteria2, TUIC, WireGuard, SOCKS, and HTTP share-link conversion is not implemented.
-- Production backend deployment, PostgreSQL persistence, catalogue versioning/rollback, in-app role management, production identity, and ads are not implemented. The current backend scaffold includes server-side role checks, manual subscription grants, paid-config entitlement checks, and server-clock session enforcement, but is not production-ready.
-- CI success proves compilation and configured unit tests only; it does not prove a real VPN tunnel or production readiness.
-- Real bandwidth quota enforcement is **not implemented at the proxy/server dataplane**. The backend enforces session time, one active session, and paid entitlement, not bytes transferred. A customer can use unlimited bandwidth while a session is valid. Do not advertise a bandwidth cap until a dataplane quota is implemented and tested.
-- No physical-device connectivity test was performed in this pass; no on-device tunnel, DNS, notification, or rotation behavior is claimed.
-- Gradle dependency verification/locking is not enabled. Third-party artifacts, including the JitPack libbox binary, are resolved by version but not checksum-verified by the build.
+- Hysteria2, TUIC, WireGuard, SOCKS, and HTTP share-link conversion is not implemented.
+  ShadowTLS is supported only as validated managed JSON, not as a share link.
+- Kill switch and per-app split tunneling are not implemented. Android `VpnService` does not provide
+  a portable, reliable kill-switch guarantee, and split tunneling requires a separate package-selection
+  and Play-policy review. The app says so in its Account screen instead of implying support.
+- Traffic statistics, ping, and speed are not displayed because no trustworthy measurement source is
+  connected. The app does not fabricate them.
+- Production hosting, PostgreSQL persistence, shared rate limiting, automated payment, customer
+  self-service, catalogue versioning/rollback, and ads are not implemented. The backend now has
+  database-backed per-customer tokens, server-side role checks, audit events, manual subscription
+  grants, paid-config entitlement checks, and server-clock session enforcement, but it is still an
+  MVP and not production-ready.
+- CI success proves compilation, configured unit tests, and the emulator tests above only; it does not prove a real VPN tunnel or production readiness.
+
+## Protocol support matrix (verified by code and unit tests)
+
+| Protocol | Managed JSON catalogue | Share-link conversion | Verification here |
+| --- | --- | --- | --- |
+| VLESS | Yes | TCP/WebSocket/gRPC; TLS or Reality | JVM unit tests; native smoke test compiled, not run |
+| Trojan | Yes | TLS; TCP/WebSocket/gRPC | JVM unit tests; native smoke test compiled, not run |
+| VMess | Yes | AEAD security; optional TLS; TCP/WebSocket/gRPC | JVM unit tests; native smoke test compiled, not run |
+| Shadowsocks | Yes | AEAD SIP002 and legacy links; no plugins | JVM unit tests; native smoke test compiled, not run |
+| ShadowTLS | Yes | Not applicable (no standard share-link scheme) | Backend policy/JVM parser tests; native unverified |
+
+The backend rejects a managed server whose protocol label does not match its sing-box outbounds,
+rejects plaintext or unauthenticated ciphers, and revalidates the DNS and payload-egress policy when
+a config is delivered. Native libbox `checkConfig` is exercised by the instrumented smoke test when
+an emulator/device is available.
+
+## Backend hardening and deployment
+
+- Per-customer tokens are stored only as SHA-256 digests, with expiry and revocation.
+  OWNER provisions USER/ADMIN tokens through `POST /v1/admin/tokens`; raw tokens are shown once.
+- Environment `ADMIN_TOKEN`, `USER_TOKEN`, and `USER_TOKENS_JSON` remain bootstrap/development
+  fallbacks. Production should keep only `OWNER_TOKEN` and use DB-backed customer tokens.
+- Role checks are enforced server-side. A shared USER catalogue token cannot fetch configs or
+  account status. Customer identity is bound to the bearer token.
+- Failed authentication attempts and general/admin API traffic are rate-limited per client IP.
+  The limiter is in-process; multi-replica deployments need a shared limiter.
+- Admin and session mutations write audit events that exclude tokens, configs, passwords, and
+  secrets. `GET /v1/admin/audit` exposes the sanitized log to OWNER/ADMIN.
+- `/health` is liveness; `/health/ready` checks SQLite and the schema version.
+- SQLite runs in WAL mode with idempotent in-place schema migration and a recorded
+  `schema_version`. Docker runs as a non-root user with `no-new-privileges` and a readiness
+  healthcheck. See `backend/README.md` for provisioning and deployment commands.
+- SQLite and the in-process limiter are single-instance MVP choices. PostgreSQL, shared
+  rate limiting, automated payments, and a customer portal remain production work.
+
+## Account and subscription status API
+
+`GET /v1/account/status` is authenticated with an individually provisioned customer token and returns
+only the caller's entitlement and allowance state:
+
+```json
+{
+  "subscription_active": false,
+  "subscription_expires_at": null,
+  "free_seconds_remaining": 5400,
+  "free_limit_seconds": 5400,
+  "active_session": false,
+  "remaining_seconds": 5400,
+  "server_time": 1765000000
+}
+```
+
+The response is `Cache-Control: no-store` and contains no config, token, or internal user identifier.
+The Android Subscription screen displays these server-authoritative values and labels them as the
+last server reading, so a device clock change cannot reset or extend the allowance.
+
+## Verification status (2026-12-14)
+
+Branch `feature/ms-vpn-complete-20261214`, based on `fix/dns-resolve-egress-20261208`
+at `1f39a7e`. The base branch was not modified.
+
+Commands actually run in this environment:
+
+```bash
+./gradlew --no-daemon :app:testDebugUnitTest :app:lintDebug \
+  :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease
+# BUILD SUCCESSFUL; 250 JVM tests, 0 failures, 0 errors, 0 skipped
+# lint: 0 errors, 8 dependency/version warnings
+
+cd backend && PYTHONPATH=. pytest -q
+# 172 passed
+
+./tools/verify-libbox-artifact.sh
+# AAR and all four libbox.so hashes match tools/libbox-artifact.json
+
+OWNER_TOKEN=test-only-token docker compose config
+# valid configuration; the Docker daemon was unavailable, so no image was built here
+```
+
+A local Uvicorn smoke test was also run with a temporary SQLite database:
+
+```text
+GET /health        -> {"status":"ok"}
+GET /health/ready  -> {"status":"ready","database":"ok","schema_version":2}
+POST /v1/admin/tokens -> 200, raw token returned once
+GET /v1/account/status -> 200, no config or identity fields
+GET /v1/servers -> 200, empty catalogue
+```
+
+Instrumented tests compiled into `app-debug-androidTest.apk` but were **not executed**:
+this environment has no `/dev/kvm` and no Android emulator/system image. Therefore the native
+`Libbox.checkConfig` smoke tests for VLESS, Trojan, VMess, and Shadowsocks are written and
+compiled but unrun here. No real tunnel, DNS egress, public IP change, or internet traffic was
+validated. CI contains a separate emulator job for those tests; its result is reported on the
+PR/run, not assumed here.
+
+APK SHA-256 (debug, installable for testing):
+
+| ABI | SHA-256 |
+| --- | --- |
+| arm64-v8a | `6fb9b82a12e2a0157a69bf44338fe02937f821b0b9bada96e22cbda3b2c6df41` |
+| armeabi-v7a | `d6004697a7d72eb0f3847694abfbaf0ad21554cdb4495a01eb50b14f91cb5c53` |
+| x86_64 | `d56119c3476dac0f0b5bac87dfcdf826c187b4fdb000f8bf0ffc5f55f59e93ac` |
+
+APK SHA-256 (release, **unsigned**):
+
+| ABI | SHA-256 |
+| --- | --- |
+| arm64-v8a | `c0c0fe5192dac9ff217e1805af0fa78840929a1f2eb6c73129fc501487ff2827` |
+| armeabi-v7a | `d3a2c3ef1d4ede9765aa8d86d2f66dd4dcec18eadcdcf87ccec786746421262e` |
+| x86_64 | `b80ee6719357b5016d3e0654cdff159fa8c68bc073f0d119354a85ba7a8e8685` |
+
+The debug APK is signed with the Android Debug certificate (`CN=Android Debug`, certificate
+SHA-256 `82a9b5cc066c4427b9a11d8c54b625cd2ec81876372689fa40b32fd03db9ff03`). The release
+APK is `-unsigned` and `apksigner` reports `DOES NOT VERIFY`; it is not publishable and no
+release signing key exists in this repository. Do not upload either artifact to a store.
+
+## API reachability probe (not traffic verification)
+
+For managed connections only, the service issues one `GET /v1/connectivity/probe` to the configured backend after tunnel-established. The probe socket is deliberately not passed to `VpnService.protect()` and is not bound to a `Network`, so it uses the process default route, which is the app's own TUN while the tunnel is up. The request enforces HTTPS only, no redirects, bounded connect/read timeouts, and a 512-byte response cap, and it returns only `{"reachable": true}` from an authenticated endpoint. No endpoint URL, token, config, or raw error is logged.
+
+What a successful probe proves: an authenticated request/response round trip completed while the TUN was the app's default route. It is reported as `api_reachable` with the tunnel still marked established.
+
+What it does **not** prove: that the packet egressed through the remote proxy. The customer-supplied sing-box configuration may route the API host through a direct outbound, and this app cannot observe which outbound the core chose. Because that ambiguity cannot be resolved from the current architecture, a successful probe must never be reported as `traffic_verified`. A failed probe keeps `tunnel_established` with an explicit unverified warning and does not disconnect the tunnel. Manually imported configs carry no API credential and stay tunnel-established/unverified.
 
 ## Security and release constraints
 
@@ -45,19 +295,161 @@ Android VPN client prototype using Kotlin, Jetpack Compose, Android `VpnService`
 4. Enforce the free-use allowance on the backend using server time.
 5. Payment automation is not assumed; admin-granted entitlements are acceptable for the first MVP.
 6. The libbox Android artifact/source is GPL-3.0. Review license obligations and the intended distribution model before commercial delivery.
-7. CI build/test jobs use least privilege: `contents: read` plus `persist-credentials: false` for untrusted pull requests. Write permission is isolated to the release job on a trusted push to `main`.
-8. The Android client relies on the platform's default TLS hostname verification and does not implement certificate pinning. A compromised certificate authority can intercept API or subscription traffic.
-9. The non-secret API base URL may be restored from `SavedStateHandle`. The bearer token, pending VPN config, and converted debug config are held in ViewModel memory only, are never logged, and are not written to `SavedStateHandle` or app files. The pending connect material is cleared as soon as the connect intent is dispatched.
+
+## DNS egress policy (narrow, not a complete DNS guarantee)
+
+`SingBoxConfigSecurityValidator.requireSecureDns` (Android) and
+`backend.app.config_security.require_secure_dns` (Python mirror) enforce the same
+fail-closed rules for JSON configs that declare a TUN inbound. The backend applies them
+when an admin creates a server and again when a config is delivered; the Android parser
+and `CustomerVpnService` apply them before the native core starts.
+
+What the policy rejects:
+
+- A TUN config with no `dns` block, no servers, or an empty server list. sing-box 1.14.4
+  then falls back to its implicit `local` server, which uses the platform resolver.
+- A query-serving `local`, `dhcp`, `mdns`, or `resolved` server. These are platform or
+  link-local egress, not the encrypted tunnel.
+- A query-serving `udp`, `tcp`, `tls`, `https`, `quic`, or `h3` server without a
+  `detour`. sing-box gives these a direct dialer by default.
+- A DNS server whose `detour` target is `direct`, a plaintext proxy, a SOCKS/HTTP
+  transport, or any other non-secure egress. A `block` detour is allowed because it fails
+  closed.
+- A `tailscale`, `openconnect`, or `openvpn` DNS server without the matching secure
+  endpoint type.
+- A DNS `route` or `evaluate` rule whose server is unsafe, or a `route`/`evaluate` rule
+  with no server.
+- A TUN inbound without `auto_route: true`, with `dns_mode: "disabled"`, without a usable
+  address prefix, or with an explicit `dns_address` outside the TUN interface prefixes.
+
+What it allows:
+
+- `hosts` and `fakeip` servers, because they answer locally and do not egress.
+- A direct bootstrap server that is referenced only by `domain_resolver` or
+  `default_domain_resolver`, not by `final` or a DNS rule. This is needed to resolve a
+  proxy or DNS-server hostname before the tunnel exists.
+- Secure network DNS through a secure proxy/endpoint detour, including plaintext DNS
+  inside an encrypted tunnel, DoT, DoH, DoQ, and HTTP/3.
+- `dns_mode: "native"` and `dns_mode: "hijack"` (the default when omitted).
+
+Documented remaining leak paths (the policy does **not** claim these are solved):
+
+- Direct bootstrap queries reveal proxy/DNS-server hostnames to the underlying resolver.
+  The converter's `dns-bootstrap` is a direct UDP resolver used to resolve the proxy
+  endpoint before the tunnel exists; it cannot be tunneled through that same proxy.
+- Pre-tunnel subscription, config, and API fetches use Android's system resolver and the
+  underlying network. No VPN exists at that point, so this policy cannot cover them.
+- Android Private DNS and platform resolver behavior are outside `VpnService` control;
+  they may use the underlying network depending on device/OEM configuration.
+- Split-tunnel `include_package`/`exclude_package` settings, `route_exclude_address`, and
+  `route_exclude_address_set` are not fully modelled. An excluded app or route can use
+  non-tunnel DNS by design or by configuration.
+- An app that hard-codes a DNS server address is routed through the TUN when `auto_route`
+  is on, but this policy does not add a universal `hijack-dns` route rule; such traffic
+  is handled by the normal route (secure proxy or block) rather than necessarily being
+  rewritten to the configured DNS module.
+- Direct DoH/DoT without a detour is rejected, but this policy cannot prove that every
+  third-party app or OEM resolver honors the VPN network's DNS servers.
+- No device data-plane egress verification is connected. `EgressVerifier` remains
+  unwired and `TRAFFIC_VERIFIED` is guarded against emission without an explicit device
+  verification signal.
+
+## Cipher and certificate policy
+
+The same Android and backend validators enforce these additional fail-closed rules.
+
+TLS:
+
+- Certificate verification is mandatory. `tls.insecure: true` is rejected for every
+  TLS-bearing outbound and endpoint, including OpenConnect's `tls.insecure`.
+- OpenConnect's `allow_insecure_crypto: true` and OpenVPN's
+  `tls.certificate_profile: "insecure"` are rejected.
+- `tls.min_version` and `tls.max_version` must be `1.2` or `1.3`.
+- VLESS links with `allowInsecure=true`, `insecure=true`, or an equivalent truthy value
+  are rejected. `allowInsecure=false` and `allowInsecure=0` are accepted.
+
+Shadowsocks:
+
+- Only the sing-box 1.14.4 AEAD lists are accepted: `aes-128-gcm`, `aes-192-gcm`,
+  `aes-256-gcm`, `chacha20-ietf-poly1305`, `xchacha20-ietf-poly1305`, and the
+  `2022-blake3-*` methods. `none`, `rc4-md5`, CFB/CTR, `chacha20-ietf`, and
+  `xchacha20` are rejected.
+
+VMess:
+
+- `auto`, `aes-128-gcm`, and `chacha20-poly1305` are accepted as AEAD.
+- `none` and `zero` are accepted only with TLS; without TLS they are plaintext.
+- `aes-128-cfb` is rejected because it is the legacy unauthenticated stream cipher.
+
+OpenVPN:
+
+- TLS mode accepts only AEAD data ciphers: `AES-128-GCM`, `AES-192-GCM`,
+  `AES-256-GCM`, and `CHACHA20-POLY1305`. CBC, CFB/OFB, Blowfish, DES, CAST5, and
+  `NONE` data ciphers are rejected.
+- `auth: "NONE"` and `auth: "MD5"` are rejected. `SHA1` and stronger digests are
+  accepted.
+- Static-key mode cannot use AEAD in sing-box 1.14.4. It is accepted only with a strong
+  CBC cipher (AES/ARIA/CAMELLIA/SEED/SM4) and a non-MD5, non-`NONE` HMAC digest.
+
+Remaining limitations:
+
+- OpenVPN's default certificate profile is `legacy`, which accepts SHA-1 certificates.
+  This policy rejects the explicit `insecure` profile but does not override the
+  upstream default. Static-key CBC with the default SHA-1 HMAC is also accepted.
+- This policy proves which configuration fields are present. It does not prove that a
+  server implements the algorithm correctly, and it is not device egress verification.
+
+## libbox artifact provenance and SBOM
+
+`tools/libbox-artifact.json` records the pinned libbox 1.14.4 AAR SHA-256, each
+packaged `libbox.so` SHA-256, and the JitPack provenance: tag `1.14.4`, commit
+`cbfa33b656dd21754a1f57b5b16435051f77a8b2`, and upstream sing-box 1.14.4.
+`tools/verify-libbox-artifact.sh` fails if the resolved AAR or any native library hash
+differs. Run it after the first Gradle build.
+
+This is hash pinning, not reproducibility. The JitPack POM has no SCM or build recipe,
+and JitPack does not publish a reproducible-build attestation. For Play release, build
+libbox from the recorded source commit, publish an SBOM for the resulting artifact, and
+replace the JitPack dependency with that verified build.
+
+## Debug APK readiness versus Play release readiness
+
+A successful `assembleDebug` proves only that the debug variant compiles and packages.
+It is not proof that the VPN works, that traffic reaches a proxy, or that the app is
+ready for Google Play.
+
+Debug readiness includes: JVM unit tests, backend pytest, debug APK assembly, and the
+instrumented-test APK assembly. Play release readiness additionally requires release
+signing, Play App Signing, a privacy policy and Data safety declaration, production
+backend/TLS, a real device end-to-end test with an authorized configuration, and
+verification of native-library packaging requirements (including 16 KB page-size
+compatibility on newer Android targets). Do not upload a debug APK to Play.
+
+## Manual device validation plan (not yet performed)
+
+These steps require a physical Android device or emulator and one authorized test configuration:
+
+1. Install the `arm64-v8a` debug APK on the device and grant VPN consent.
+2. In Account, enter an HTTPS API base URL and an individually provisioned customer token.
+3. Open Servers, refresh, select one authorized server, and press Connect.
+4. Confirm the notification appears, Android shows the VPN key icon, and Home reaches
+   "تونل برقرار (ترافیک تأیید نشده)".
+5. Confirm the Home screen never shows "ترافیک تأیید شد" unless a real data-plane probe is added.
+6. With the tunnel up, open a browser and verify ordinary traffic; then disconnect and confirm the
+   VPN key icon disappears and the UI returns to "قطع".
+7. Test airplane mode, Wi-Fi/mobile handover, server disablement, subscription expiry, and the
+   90-minute free allowance against the deployed backend.
+8. Record protocol, Android version, device model, result, and sanitized diagnostics. Never record
+   the subscription URL, bearer token, UUID, password, private key, or full config.
 
 ## Next engineering milestones
 
-1. Validate the new connection, server-selection, and settings UI on physical devices, including rotation, process recreation, TalkBack, and small-screen layouts.
-2. Validate network/interface discovery and default-egress monitoring through Wi-Fi/mobile handovers, then complete the remaining optional PlatformInterface integrations.
-3. Test one authorized real configuration end-to-end on a physical device; record protocol, Android version, result, and sanitized diagnostics.
-4. Add backend authentication, server-side roles, catalogue versioning, audit events, and rollback.
-5. Add server-side free/paid entitlements and the 90-minute allowance.
-6. Build the admin panel, then add non-disruptive ad placements.
-7. Review licensing, privacy, security, and release signing before customer delivery.
+1. Run the manual device plan above with one authorized configuration and record the result.
+2. Validate network/interface discovery and default-egress monitoring through Wi-Fi/mobile handovers.
+3. Add a real data-plane egress probe before enabling any traffic-verified claim.
+4. Replace static development tokens with per-user short-lived credentials, PostgreSQL, migrations, rate limiting, audit events, and catalogue versioning/rollback.
+5. Evaluate split tunneling against Play policy and Android package visibility; do not claim kill-switch support without a verified implementation.
+6. Review licensing, privacy, security, and release signing before customer delivery; ads remain out of scope until the tunnel is device-verified.
 
 ## Acceptance criteria
 
@@ -70,34 +462,20 @@ Android VPN client prototype using Kotlin, Jetpack Compose, Android `VpnService`
 - APK, backend tests, device tests, and release checklist are recorded before delivery.
 
 
-## Backend and admin panel (new MVP scaffold)
+## Backend and admin panel
 
 A separate FastAPI backend now lives in `backend/`. It includes authenticated server catalogue access, OWNER/ADMIN-only server creation and enable/disable operations, explicit authenticated config retrieval, per-token server-side customer identity mapping, manually granted subscription entitlements, server-clock cumulative 90-minute free-use accounting, single-active-session leases with stale-session recovery, a lightweight Persian admin page at `/admin/`, Docker Compose, and API tests.
 
 The free/paid server split is managed by the backend. It defaults to 20% free and 80% paid, rounds the free count upward for small catalogues, and recalculates the enabled catalogue in stable server-ID order whenever a server is added, enabled/disabled, or the admin changes the percentage. OWNER/ADMIN can inspect counts and set the free percentage from 0 to 100; USER tokens cannot read or change this admin setting.
 
-Config responses carry `Cache-Control: no-store` and `Pragma: no-cache`, and server visibility, allocation, and paid entitlement are read in one database transaction to avoid a disable/expiry race between checks. The admin listing (`GET /v1/admin/servers`) includes disabled servers so they can be re-enabled; the customer catalogue never includes them.
-
 This remains a development scaffold, not a production deployment: SQLite is single-instance only, credentials are statically provisioned through environment configuration, there is no production TLS deployment, rate limiting, audit trail, PostgreSQL migration, or automated payment integration. Do not connect real customers or production server credentials until those controls, deployment hardening, config validation, and entitlement operations are completed.
 
 
-## Android-to-API integration (new)
+## Android-to-API integration
 
-The Android client now has an authenticated server-catalogue screen. Configure the HTTPS API base URL and a USER bearer token, load the enabled server list, then explicitly request a selected server's config before starting the Android VPN permission flow. All connections initiated from the managed server catalogue now carry API session credentials, including paid servers, so the backend can enforce subscription expiry during an active paid tunnel as well as the free-use allowance. Manually imported subscription configurations remain outside this account/session enforcement path. API calls run off the main thread, reject non-HTTPS endpoints and URL-embedded credentials, do not follow redirects, and do not log bearer tokens or returned configs. The token is held in ViewModel memory only so it survives rotation but not process recreation; it is never logged, written to `SavedStateHandle`, or written to app files. UI failures are mapped to fixed Persian messages, and raw exception text is not forwarded to the screen.
+The Android client has authenticated Home, Servers, Subscription, and Account destinations.
+Configure the HTTPS API base URL and an individually provisioned USER bearer token in Account,
+load the enabled server list, then explicitly request a selected server's config before starting
+the Android VPN permission flow. The Subscription destination reads `GET /v1/account/status`. All connections initiated from the managed server catalogue now carry API session credentials, including paid servers, so the backend can enforce subscription expiry during an active paid tunnel as well as the free-use allowance. Manually imported subscription configurations remain outside this account/session enforcement path. API calls run off the main thread, reject non-HTTPS endpoints and URL-embedded credentials, do not follow redirects, and do not log bearer tokens or returned configs. The token is held only in the current screen state and is not persisted.
 
 This is an integration slice, not production authentication: the backend's current static USER token is a shared development credential. Replace it with per-user short-lived access tokens and derive user identity server-side before real deployment. The API must be deployed behind valid HTTPS; a local plain-HTTP endpoint is intentionally rejected by the Android client.
-
-## Release readiness and signing
-
-- Debug APKs are debug-signed and are not production artifacts. The debug key is generated fresh on each CI runner, so every build carries a different signing certificate; a new debug APK cannot be installed over an older one with the same `applicationId` until the older build is uninstalled.
-- The release variant is intentionally unsigned unless all of `CUSTOMER_VPN_KEYSTORE`, `CUSTOMER_VPN_KEYSTORE_PASSWORD`, `CUSTOMER_VPN_KEY_ALIAS`, and `CUSTOMER_VPN_KEY_PASSWORD` are set at build time. No keystore or signing password is committed.
-- Do not distribute an unsigned release APK as production-ready. The customer or operator must provide a release keystore and decide key custody, rotation, and escrow before shipping.
-- `applicationId` (`ir.customer.vpn`) and version fields are unchanged in this pass; only the display label was updated to `MS VPN`. Changing `applicationId` would break app identity and upgrade migration; confirm branding, package naming, and versioning with the customer before release.
-- CI pins third-party actions to immutable SHAs. Gradle dependency verification/locking remains a documented supply-chain gap.
-
-## Verification scope
-
-- Android: `./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug`.
-- Backend: `cd backend && PYTHONPATH=. pytest -q`.
-- APK ABI/assets are inspected with Android build tools; exact artifact paths, sizes, and SHA256 are recorded in the delivery report.
-- No Android device or emulator was available in this environment, so device connectivity is not claimed.

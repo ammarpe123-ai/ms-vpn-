@@ -2,7 +2,7 @@
 <html lang="fa" dir="rtl">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>پنل مدیریت Customer VPN</title>
+<title>پنل مدیریت MS VPN</title>
 <style>
 :root{color-scheme:dark;font-family:Tahoma,Arial,sans-serif;background:#0a1020;color:#f4f7fb}
 *{box-sizing:border-box}body{margin:0;padding:24px;max-width:980px;margin-inline:auto}
@@ -17,10 +17,14 @@ button.secondary{background:#29364d;color:#fff}button:disabled{opacity:.5}
 .server strong{display:block;margin-bottom:6px}.status{color:#57d6b2;font-size:12px}
 #message{white-space:pre-wrap;min-height:20px;color:#ffd18a}
 .hidden{display:none}
+.token{margin-top:12px;padding:12px;border:1px solid #57d6b2;border-radius:12px;background:#0b201c;word-break:break-all;direction:ltr;text-align:left}
+.token code{color:#8ff0d3;font-size:13px}
+.audit{padding:8px 0;border-bottom:1px solid #26344c;font-size:13px}
+.audit:last-child{border-bottom:0}
 </style>
 </head>
 <body>
-<header><div><h1>Customer VPN</h1><div class="muted">پنل مدیریت آزمایشی</div></div><button id="refresh" class="secondary" style="width:auto">بروزرسانی</button></header>
+<header><div><h1>MS VPN</h1><div class="muted">پنل مدیریت آزمایشی</div></div><button id="refresh" class="secondary" style="width:auto">بروزرسانی</button></header>
 <section class="card">
 <h3>ورود مدیر</h3>
 <p class="muted">توکن مدیر فقط در حافظه همین صفحه نگهداری می‌شود و ذخیره دائمی نمی‌شود.</p>
@@ -47,14 +51,33 @@ button.secondary{background:#29364d;color:#fff}button:disabled{opacity:.5}
 <select id="subscriptionActive"><option value="true">فعال‌سازی اشتراک</option><option value="false">لغو اشتراک</option></select>
 <button id="saveSubscription">ثبت وضعیت اشتراک</button>
 </div>
+<div class="card" id="tokensCard">
+<h3>توکن‌های مشتری (فقط OWNER)</h3>
+<p class="muted">برای هر مشتری یک توکن جدا بسازید. توکن خام فقط یک بار نمایش داده می‌شود و در پایگاه داده به‌صورت هش ذخیره می‌شود.</p>
+<div class="grid">
+<input id="tokenPrincipal" maxlength="128" placeholder="شناسه مشتری (مثلاً customer-001)">
+<select id="tokenRole"><option value="USER">USER</option><option value="ADMIN">ADMIN</option></select>
+<input id="tokenLabel" maxlength="80" placeholder="برچسب (اختیاری)">
+<input id="tokenExpiry" type="number" min="1" placeholder="انقضا Unix (اختیاری)">
+</div>
+<button id="createToken">ساخت توکن جدید</button>
+<div id="newToken" class="token hidden"></div>
+<div id="tokenList" class="muted">در حال دریافت...</div>
+</div>
+<div class="card">
+<h3>رویدادهای حسابرسی</h3>
+<p class="muted">فقط رویدادهای مدیریتی و شروع/پایان نشست؛ بدون توکن، پیکربندی یا رمز.</p>
+<button id="refreshAudit" class="secondary">بروزرسانی رویدادها</button>
+<div id="auditList" class="muted">هنوز رویدادی دریافت نشده است.</div>
+</div>
 <div class="card">
 <h3>افزودن سرور</h3>
-<p class="muted">دسته‌بندی رایگان/پولی دستی نیست: سرور به‌صورت خودکار بر اساس درصد تخصیص و ترتیب شناسه دسته‌بندی می‌شود.</p>
 <form id="serverForm">
 <div class="grid">
 <input name="name" required maxlength="80" placeholder="نام سرور">
 <input name="protocol" required placeholder="پروتکل (مثلاً vless)">
 <input name="region" required placeholder="منطقه">
+<select name="is_free"><option value="false">پولی</option><option value="true">رایگان</option></select>
 </div>
 <textarea name="config" required maxlength="65536" placeholder="پیکربندی sing-box / config"></textarea>
 <button type="submit">ثبت سرور</button>
@@ -87,24 +110,100 @@ button.secondary{background:#29364d;color:#fff}button:disabled{opacity:.5}
    const root = $("servers"); root.replaceChildren();
    if (!servers.length) { root.textContent = "سروری ثبت نشده است."; return; }
    for (const server of servers) {
-     const enabled = server.enabled !== false;
-const card = document.createElement("div"); card.className = "server";
+     const card = document.createElement("div"); card.className = "server";
      const title = document.createElement("strong"); title.textContent = server.name + " · " + server.region;
      const detail = document.createElement("div"); detail.className = "muted";
-     detail.textContent = server.protocol.toUpperCase() + " · " + (server.is_free ? "رایگان" : "پولی") + " · " + (enabled ? "در فهرست مشتری" : "غیرفعال");
-     const state = document.createElement("span"); state.className = enabled ? "status" : "muted"; state.textContent = enabled ? "فعال" : "غیرفعال";
-     const toggle = document.createElement("button"); toggle.className = "secondary"; toggle.textContent = enabled ? "غیرفعال‌سازی" : "فعال‌سازی مجدد";
+     detail.textContent = server.protocol.toUpperCase() + " · " + (server.is_free ? "رایگان" : "پولی");
+     const state = document.createElement("span"); state.className = "status"; state.textContent = server.enabled ? "فعال" : "غیرفعال";
+     const toggle = document.createElement("button"); toggle.className = "secondary";
+     toggle.textContent = server.enabled ? "غیرفعال‌سازی" : "فعال‌سازی دوباره";
      toggle.addEventListener("click", async () => {
-       try { await api("/v1/admin/servers/" + server.id + "/enabled?enabled=" + (!enabled), {method:"PATCH"}); await refresh(); }
-       catch(e) { message(e.message); }
+       try {
+         await api("/v1/admin/servers/" + server.id + "/enabled?enabled=" + String(!server.enabled), {method:"PATCH"});
+         await refresh();
+       } catch(e) { message(e.message); }
      });
      card.append(title, detail, state, toggle); root.append(card);
    }
  }
+ async function refreshTokens() {
+   try {
+     const tokens = await api("/v1/admin/tokens");
+     $("tokensCard").classList.remove("hidden");
+     const root = $("tokenList"); root.replaceChildren();
+     if (!tokens.length) { root.textContent = "توکنی ثبت نشده است."; return; }
+     for (const item of tokens) {
+       const row = document.createElement("div"); row.className = "audit";
+       const text = document.createElement("div");
+       text.textContent = "#" + item.id + " · " + item.principal_id + " · " + item.role +
+         " · " + (item.active ? "فعال" : "لغو‌شده") +
+         (item.expires_at ? " · انقضا: " + new Date(item.expires_at * 1000).toLocaleString("fa-IR") : "");
+       const revoke = document.createElement("button"); revoke.className = "secondary";
+       revoke.textContent = "لغو توکن"; revoke.disabled = !item.active;
+       revoke.addEventListener("click", async () => {
+         if (!confirm("توکن #" + item.id + " لغو شود؟ اتصال‌های بعدی آن رد می‌شوند.")) return;
+         try {
+           await api("/v1/admin/tokens/" + item.id + "/revoke", {method:"POST"});
+           await refreshTokens(); await refreshAudit(); message("توکن لغو شد");
+         } catch(e) { message("لغو ناموفق: " + e.message); }
+       });
+       row.append(text, revoke); root.append(row);
+     }
+   } catch(e) {
+     if (e.message.includes("Owner") || e.message.includes("403")) {
+       $("tokensCard").classList.add("hidden");
+       return;
+     }
+     throw e;
+   }
+ }
+ async function refreshAudit() {
+   const events = await api("/v1/admin/audit?limit=50");
+   const root = $("auditList"); root.replaceChildren();
+   if (!events.length) { root.textContent = "هنوز رویدادی ثبت نشده است."; return; }
+   for (const event of events) {
+     const row = document.createElement("div"); row.className = "audit";
+     row.textContent = new Date(event.at * 1000).toLocaleString("fa-IR") + " · " +
+       event.actor + " · " + event.action + " · " + event.target;
+     root.append(row);
+   }
+ }
  $("login").addEventListener("click", async () => {
    token = $("token").value.trim();
-   try { await refresh(); $("panel").classList.remove("hidden"); message("ورود موفق"); }
+   try {
+     await refresh(); await refreshAudit(); await refreshTokens();
+     $("panel").classList.remove("hidden"); message("ورود موفق");
+   }
    catch(e) { token = ""; message("ورود ناموفق: " + e.message); }
+ });
+ $("createToken").addEventListener("click", async () => {
+   const principal = $("tokenPrincipal").value.trim();
+   const expiryText = $("tokenExpiry").value.trim();
+   if (!principal) return message("شناسه مشتری را وارد کنید");
+   const payload = {
+     principal_id: principal,
+     role: $("tokenRole").value,
+     label: $("tokenLabel").value.trim(),
+     expires_at: expiryText ? Number(expiryText) : null
+   };
+   if (expiryText && (!Number.isSafeInteger(payload.expires_at) || payload.expires_at <= 0))
+     return message("زمان انقضا باید عدد صحیح مثبت برحسب Unix باشد");
+   try {
+     const created = await api("/v1/admin/tokens", {method:"POST", body:JSON.stringify(payload)});
+     const box = $("newToken"); box.replaceChildren();
+     const note = document.createElement("div");
+     note.textContent = "این توکن فقط یک بار نمایش داده می‌شود. آن را به مشتری موردنظر بدهید:";
+     const code = document.createElement("code"); code.textContent = created.token;
+     box.append(note, document.createElement("br"), code);
+     box.classList.remove("hidden");
+     $("tokenPrincipal").value = ""; $("tokenLabel").value = ""; $("tokenExpiry").value = "";
+     await refreshTokens(); await refreshAudit(); message("توکن ساخته شد");
+   } catch(e) { message("ساخت توکن ناموفق: " + e.message); }
+ });
+ $("refreshAudit").addEventListener("click", async () => {
+   if (!token) return message("ابتدا وارد شوید");
+   try { await refreshAudit(); message("رویدادها بروزرسانی شد"); }
+   catch(e) { message(e.message); }
  });
  $("saveAllocation").addEventListener("click", async () => {
    const percent = Number($("freePercent").value);
@@ -142,7 +241,10 @@ const card = document.createElement("div"); card.className = "server";
  });
  $("refresh").addEventListener("click", async () => {
    if (!token) return message("ابتدا وارد شوید");
-   try { await refresh(); message("فهرست بروزرسانی شد"); } catch(e) { message(e.message); }
+   try {
+     await refresh(); await refreshAudit(); await refreshTokens();
+     message("فهرست بروزرسانی شد");
+   } catch(e) { message(e.message); }
  });
  $("serverForm").addEventListener("submit", async (event) => {
    event.preventDefault();
@@ -150,7 +252,7 @@ const card = document.createElement("div"); card.className = "server";
    const payload = {
      name: form.get("name"), protocol: form.get("protocol"),
      region: form.get("region"), config: form.get("config"),
-      enabled: true
+     is_free: form.get("is_free") === "true", enabled: true
    };
    try {
      await api("/v1/admin/servers", {method:"POST", body:JSON.stringify(payload)});

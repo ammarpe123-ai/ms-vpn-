@@ -1,49 +1,137 @@
-# Customer VPN API (MVP scaffold)
+# MS VPN API
 
-FastAPI + SQLite starter service for the Android client.
+FastAPI + SQLite service for the MS VPN Android client. It provides per-customer
+tokens, server catalogue/config delivery, subscription and free-allowance enforcement,
+session leases, audit events, and an admin panel.
 
-## Run locally
+## Local run
 
 ```bash
 cd backend
 python -m venv .venv
 . .venv/bin/activate
 pip install -r requirements.txt
-export OWNER_TOKEN='replace-with-owner-secret'
-export ADMIN_TOKEN='replace-with-admin-secret'
-export USER_TOKEN='replace-with-catalogue-user-secret'
-# JSON object: bearer token -> immutable internal user ID
-export USER_TOKENS_JSON='{"replace-with-individual-user-token":"user-001"}'
+export OWNER_TOKEN='replace-with-long-random-owner-token'
+export DATABASE_PATH='data/customer_vpn.sqlite3'
 uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-OpenAPI docs: `/docs`; health: `/health`.
+OpenAPI: `/docs`
+Liveness: `/health`
+Readiness (checks SQLite and schema version): `/health/ready`
+Admin panel: `/admin`
+
+Environment tokens are bootstrap/development credentials. In production, keep only
+`OWNER_TOKEN`, use it to create a database-backed ADMIN token and one token per customer,
+then remove `ADMIN_TOKEN`, `USER_TOKEN`, and `USER_TOKENS_JSON` from the deployment.
+Shared customer credentials must not be distributed in an APK.
+
+## Provisioning
+
+1. Start the service with a strong `OWNER_TOKEN`.
+2. Call `POST /v1/admin/tokens` as OWNER:
+
+```bash
+curl -sS -X POST https://api.example.com/v1/admin/tokens \
+  -H "Authorization: Bearer $OWNER_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"principal_id":"customer-001","role":"USER","label":"phone"}'
+```
+
+The response contains the raw token once. Only its SHA-256 digest is stored. Give the
+raw token to that customer and never log it. Revoke with
+`POST /v1/admin/tokens/{id}/revoke`.
+
+3. Grant a paid entitlement with
+`POST /v1/admin/users/{principal_id}/subscription`:
+
+```json
+{"active": true, "expires_at": 1798761600}
+```
+
+Use `null` expiry for a manually managed non-expiring grant. The server rejects an
+active subscription whose expiry is already in the past.
 
 ## API
 
-- `GET /v1/servers`: authenticated catalogue; returns metadata only, never raw configs.
-- `GET /v1/servers/{id}/config`: authenticated retrieval of an enabled server config. Free server configs are available to authenticated users; paid server configs require an active server-side customer entitlement. Responses carry `Cache-Control: no-store` and `Pragma: no-cache`, and the visibility/entitlement decision is read in one transaction.
-- `GET /v1/admin/servers`: OWNER/ADMIN only; lists every server including disabled ones so the admin panel can re-enable them.
-- `POST /v1/admin/servers`: OWNER/ADMIN only; add a server config.
-- `PATCH /v1/admin/servers/{id}/enabled?enabled=true|false`: OWNER/ADMIN only.
-- `POST /v1/admin/users/{user_id}/subscription`: OWNER/ADMIN only; grant or revoke a customer's paid entitlement with optional Unix expiry.
-- `POST /v1/sessions/start`: starts or resumes one active user session. Active paid subscribers receive a session that is not charged against the free allowance.
-- `POST /v1/sessions/{id}/heartbeat`: checks the server-clock 90-minute cumulative free allowance, or revalidates the paid entitlement for a subscriber session.
-- `POST /v1/sessions/{id}/stop`: closes the active session.
+- `GET /v1/servers`: authenticated catalogue; metadata only, never configs.
+- `GET /v1/account/status`: requires an individually provisioned customer token; returns
+  subscription active/expiry, cumulative free seconds remaining, active-session state,
+  remaining session seconds, and server time. `Cache-Control: no-store`.
+- `GET /v1/servers/{id}/config`: enabled server config. A shared USER role token may browse
+  the catalogue but cannot fetch configs. Paid configs require an active entitlement.
+  Response is `Cache-Control: no-store`.
+- `POST /v1/sessions/start`, `POST /v1/sessions/{id}/heartbeat`,
+  `POST /v1/sessions/{id}/stop`: one live session per customer, server-clock lease,
+  cumulative 90-minute free allowance, and paid-entitlement revalidation.
+- `GET /v1/connectivity/probe`: authenticated liveness target. Proves only API reachability.
+- `GET /v1/connectivity/egress?nonce=...`: echoes the nonce and observed source address for
+  data-plane instrumentation. It does not itself prove VPN traffic egress.
+- `POST /v1/admin/servers`, `PATCH /v1/admin/servers/{id}/enabled`: OWNER/ADMIN server
+  management. Protocol label must match an outbound and pass the Android-shape, TLS, and
+  secure-DNS policy.
+- `POST /v1/admin/users/{user_id}/subscription`: OWNER/ADMIN entitlement grant/revoke.
+- `POST /v1/admin/tokens`, `GET /v1/admin/tokens`,
+  `POST /v1/admin/tokens/{id}/revoke`: OWNER-only token lifecycle. Raw tokens are never
+  returned by the list endpoint.
+- `GET /v1/admin/audit?limit=50`: OWNER/ADMIN audit events. Details exclude tokens,
+  configs, passwords, and secrets.
+- `GET /v1/admin/allocation`, `PUT /v1/admin/allocation`: free/paid server split.
 
-Protected endpoints require `Authorization: Bearer <token>`.
-Session endpoints derive the internal user identity from `USER_TOKENS_JSON`; they do not trust `X-User-Id`.
-Each user must receive an individually provisioned bearer token. Tokens present in `USER_TOKENS_JSON` are accepted as USER credentials for the catalogue and config endpoints as well as session endpoints; they do not need to be duplicated in `USER_TOKEN`. Do not put a shared USER token in a distributed APK.
+Protected endpoints require `Authorization: Bearer <token>`. Customer identity is bound
+to the token; client-supplied user IDs are ignored.
 
-## Important MVP limitations
+## Security controls
 
-- OWNER, ADMIN, and catalogue USER role credentials are still static environment secrets. Use a proper account system, hashed credential storage, rotation, revocation, and short-lived access tokens before production.
-- `USER_TOKENS_JSON` is a development provisioning mechanism, not a complete customer account lifecycle. Keep it outside source control and never log it.
-- SQLite is suitable only for development/single-instance evaluation. Use managed PostgreSQL and migrations for production.
-- Android now starts a server session before launching a managed free-server tunnel, heartbeats every 30 seconds, and closes the session on user disconnect or VPN revocation. Three consecutive heartbeat failures stop the managed tunnel (fail-closed). This still requires device testing against a deployed HTTPS API.
-- Paid-server entitlement checks and manual admin grants are implemented in the MVP API; automated payment processing, customer account lifecycle, entitlement audit history, and production-grade rate limiting are not implemented.
-- Manually imported subscription links do not use the managed API session lifecycle; server-side trial enforcement applies only to managed servers selected from the API catalogue.
-- **Bandwidth quota is not enforced.** The backend enforces server-clock session time, one active session, and paid entitlement. It does not count or cap transferred bytes, so a valid session has unlimited bandwidth. Enforcing a real quota requires proxy/server dataplane accounting and is not implemented.
-- The admin panel lists disabled servers and can re-enable them. Free/paid classification is derived from the allocation policy; the create form and API do not accept a client-selected classification.
-- Never expose the `config` field through user-facing API responses or logs.
-- The current service has not yet been verified with a real deployed HTTPS endpoint and a working customer VPN configuration.
+- Per-principal DB tokens store only SHA-256 digests, support expiry, revocation, and
+  USER/ADMIN roles. OWNER remains a bootstrap environment credential.
+- Environment role tokens must be unique and must not overlap customer tokens.
+- Failed authentication attempts are limited per client IP. General and admin API
+  requests are rate-limited per IP (`RATE_LIMIT_PER_MINUTE`, default 1200; admin budget is
+  one quarter). This is a single-process limiter; use a shared limiter (Redis or an edge
+  proxy) for multiple replicas.
+- `TRUSTED_PROXY_HOPS` defaults to `0`, so `X-Forwarded-For` is ignored unless exactly the
+  configured number of trusted proxies append it.
+- Admin and session mutations write audit events without credentials or configs.
+- Config delivery and account status are `no-store`.
+- SQLite uses WAL and foreign keys. The schema is initialized idempotently and records
+  `schema_version` in `schema_meta`; existing databases are migrated in place.
+- Container runs as a non-root user with `no-new-privileges` and a readiness healthcheck.
+
+## Tests
+
+```bash
+cd backend
+PYTHONPATH=. pytest -q
+```
+
+## Deployment
+
+```bash
+cd backend
+cp .env.example .env
+# Edit .env with a long random OWNER_TOKEN.
+docker compose up -d --build
+curl -fsS http://127.0.0.1:8000/health/ready
+```
+
+Put the service behind a TLS reverse proxy, restrict `/admin` and `/docs` to trusted
+operators, and persist the `vpn_data` volume. SQLite is appropriate for one instance only;
+for multiple replicas move to PostgreSQL and a shared rate limiter.
+
+## Protocol scope
+
+Managed catalogue accepts sing-box JSON proxy outbounds for VLESS, Trojan, VMess,
+Shadowsocks, and ShadowTLS. The Android client converts VLESS, Trojan, VMess, and
+Shadowsocks share links. ShadowTLS has no standard share-link scheme and is
+managed-JSON only. Native libbox validation for these configs is compiled into the
+Android instrumentation tests; it is not run in environments without an emulator.
+
+## Known limitations
+
+- No automated payment, self-service signup, password reset, or customer portal.
+- SQLite and the in-process rate limiter are single-instance only.
+- The API has not been deployed to a user-authorized production host in this workspace.
+- No real VPN server or device data-plane test has been performed here.
+- `/docs` and `/admin` are exposed by the app unless a reverse proxy restricts them.
+- Do not expose raw configs, tokens, or `USER_TOKENS_JSON` in logs or responses.

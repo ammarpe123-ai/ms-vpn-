@@ -1,6 +1,7 @@
 *.iml
 .gradle/
 .idea/
+.kotlin/
 local.properties
 .DS_Store
 build/
@@ -8,6 +9,10 @@ build/
 captures/
 .externalNativeBuild/
 .cxx/
+__pycache__/
+*.py[cod]
+.venv/
+backend/data/
 *.jks
 *.keystore
 .env
@@ -16,9 +21,4 @@ secrets/
 *.conf
 *.json
 !google-services.json.example
-
-# Local build and test artifacts
-.kotlin/
-__pycache__/
-*.pyc
-backend/data/
+!tools/libbox-artifact.json

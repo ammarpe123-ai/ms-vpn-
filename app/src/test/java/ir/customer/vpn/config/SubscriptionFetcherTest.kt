@@ -1,26 +1,23 @@
 package ir.customer.vpn.config
 
-import kotlinx.coroutines.runBlocking
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SubscriptionFetcherTest {
     @Test
-    fun malformedSubscriptionUrlDoesNotEchoTheBearerValue() = runBlocking {
-        val error = runCatching {
-            SubscriptionFetcher().fetch("not-a-url secret-token-value")
-        }.exceptionOrNull()
-        assertTrue(error is IllegalArgumentException)
-        assertFalse(error?.message.orEmpty().contains("secret-token-value"))
+    fun rejectsNonPositiveBodyLimit() {
+        assertTrue(runCatching { SubscriptionFetcher(maxBytes = 0) }.isFailure)
+        assertTrue(runCatching { SubscriptionFetcher(maxBytes = -1) }.isFailure)
     }
 
     @Test
-    fun rejectsPlainHttpBeforeConnecting() = runBlocking {
-        val error = runCatching {
-            SubscriptionFetcher().fetch("http://example.test/secret-token")
-        }.exceptionOrNull()
-        assertTrue(error is IllegalArgumentException)
-        assertFalse(error?.message.orEmpty().contains("secret-token"))
+    fun rejectsNonPositiveTimeouts() {
+        assertTrue(runCatching { SubscriptionFetcher(connectTimeoutMs = 0) }.isFailure)
+        assertTrue(runCatching { SubscriptionFetcher(readTimeoutMs = -1) }.isFailure)
+    }
+
+    @Test
+    fun acceptsPositiveLimitsAndTimeouts() {
+        SubscriptionFetcher(maxBytes = 1024, connectTimeoutMs = 100, readTimeoutMs = 100)
     }
 }

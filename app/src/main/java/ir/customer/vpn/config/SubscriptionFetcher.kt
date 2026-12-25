@@ -3,6 +3,7 @@ package ir.customer.vpn.config
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -15,10 +16,15 @@ class SubscriptionFetcher(
     private val connectTimeoutMs: Int = 10_000,
     private val readTimeoutMs: Int = 15_000
 ) {
+    init {
+        require(maxBytes > 0) { "حداکثر حجم اشتراک باید مثبت باشد." }
+        require(connectTimeoutMs > 0) { "مهلت اتصال باید مثبت باشد." }
+        require(readTimeoutMs > 0) { "مهلت دریافت باید مثبت باشد." }
+    }
+
     suspend fun fetch(subscriptionUrl: String): String = withContext(Dispatchers.IO) {
-        // MalformedURLException embeds the original string, which may contain a
-        // bearer token. Replace it before the message can reach the UI or logs.
-        var current = runCatching { URL(subscriptionUrl) }.getOrElse {
+        require(subscriptionUrl.length <= MAX_URL_CHARS) { "آدرس اشتراک بیش از حد طولانی است." }
+        var current = try { URL(subscriptionUrl) } catch (_: Exception) {
             throw IllegalArgumentException("آدرس اشتراک معتبر نیست.")
         }
         require(current.protocol.equals("https", ignoreCase = true)) {
@@ -44,7 +50,7 @@ class SubscriptionFetcher(
                     }
                     val location = connection.getHeaderField("Location")
                         ?: throw IllegalStateException("پاسخ تغییرمسیر معتبر نیست.")
-                    val next = runCatching { URL(current, location) }.getOrElse {
+                    val next = try { URL(current, location) } catch (_: Exception) {
                         throw IllegalStateException("آدرس تغییرمسیر معتبر نیست.")
                     }
                     require(next.protocol.equals("https", ignoreCase = true)) {
@@ -59,19 +65,28 @@ class SubscriptionFetcher(
                     throw IllegalStateException("دریافت اشتراک ناموفق بود (HTTP $status).")
                 }
 
+                val declaredLength = connection.getHeaderFieldLong("Content-Length", -1L)
+                if (declaredLength > maxBytes.toLong()) {
+                    throw IllegalStateException("حجم اشتراک از سقف مجاز بیشتر است.")
+                }
+
                 val output = ByteArrayOutputStream()
-                connection.inputStream.use { input ->
-                    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-                    var total = 0
-                    while (true) {
-                        val count = input.read(buffer)
-                        if (count < 0) break
-                        total += count
-                        if (total > maxBytes) {
-                            throw IllegalStateException("حجم اشتراک از سقف مجاز بیشتر است.")
+                try {
+                    connection.inputStream.use { input ->
+                        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                        var total = 0L
+                        while (true) {
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            total += count.toLong()
+                            if (total > maxBytes.toLong()) {
+                                throw IllegalStateException("حجم اشتراک از سقف مجاز بیشتر است.")
+                            }
+                            output.write(buffer, 0, count)
                         }
-                        output.write(buffer, 0, count)
                     }
+                } catch (_: IOException) {
+                    throw IllegalStateException("دریافت محتوای اشتراک ناموفق بود.")
                 }
                 return@withContext output.toString(Charsets.UTF_8.name())
             } finally {
@@ -83,6 +98,7 @@ class SubscriptionFetcher(
 
     private companion object {
         const val MAX_REDIRECTS = 3
+        const val MAX_URL_CHARS = 8 * 1024
         val REDIRECT_CODES = setOf(301, 302, 303, 307, 308)
     }
 }

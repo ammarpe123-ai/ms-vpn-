@@ -6,60 +6,24 @@ plugins {
 
 android {
     namespace = "ir.customer.vpn"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "ir.customer.vpn"
         minSdk = 26
-        targetSdk = 35
+        targetSdk = 36
         versionCode = 1
         versionName = "0.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
-    // Ship one standalone APK that carries every ABI. ABI splits are disabled
-    // because the split artifacts are not interchangeable: users who download a
-    // single split (or the wrong one) cannot install it without the matching
-    // companion, and the installer reports the package as invalid.
+    // Produce device-specific APKs instead of one oversized universal package.
     splits {
         abi {
-            isEnable = false
-        }
-    }
-
-    packaging {
-        jniLibs {
-            // Compressed native libraries keep the universal APK a manageable
-            // download; the installer extracts only the ABI that matches the device.
-            useLegacyPackaging = true
-        }
-    }
-
-    // Signing material is supplied only by the release operator through the
-    // environment. No keystore or password is committed. When the variables are
-    // absent the release variant is intentionally left unsigned.
-    signingConfigs {
-        val keystorePath = System.getenv("CUSTOMER_VPN_KEYSTORE")
-        val keystorePassword = System.getenv("CUSTOMER_VPN_KEYSTORE_PASSWORD")
-        val keyAliasValue = System.getenv("CUSTOMER_VPN_KEY_ALIAS")
-        val keyPasswordValue = System.getenv("CUSTOMER_VPN_KEY_PASSWORD")
-        if (listOf(keystorePath, keystorePassword, keyAliasValue, keyPasswordValue)
-                .all { !it.isNullOrBlank() }
-        ) {
-            create("release") {
-                storeFile = file(keystorePath!!)
-                storePassword = keystorePassword
-                keyAlias = keyAliasValue
-                keyPassword = keyPasswordValue
-            }
-        }
-    }
-
-    buildTypes {
-        release {
-            isMinifyEnabled = false
-            isShrinkResources = false
-            signingConfig = signingConfigs.findByName("release")
+            isEnable = true
+            reset()
+            include("arm64-v8a", "armeabi-v7a", "x86_64")
+            isUniversalApk = false
         }
     }
 
@@ -88,7 +52,7 @@ dependencies {
     implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("androidx.lifecycle:lifecycle-viewmodel-ktx:2.8.7")
-    implementation("androidx.lifecycle:lifecycle-viewmodel-savedstate:2.8.7")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 
     // Pinned stable sing-box Android binding. Keep aligned with the upstream stable core.

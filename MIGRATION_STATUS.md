@@ -1,29 +1,22 @@
-# MS VPN repository migration
+# MS VPN public repository migration
 
-Imported project snapshot from the original private repository.
+The public repository contains a source snapshot synchronized from the private development repository.
 
 - Source repository: https://github.com/ammarpe123-ai/customer-vpn-android
-- Source branch snapshot: `agent/stage2-stage3-hardening-20261213`
-- Source commit: `e16bb7d0feb6d56a5656630a358546391b876611`
-- Imported files: 57 (including README.md)
-- Source tree: 94 entries including directories
+- Source branch: `feature/ms-vpn-complete-20261214`
+- Source commit: `0e7e609d424da1ea459b806daf9ffbe1e962ac80`
+- Source snapshot: 63 tracked files
+- Target repository: https://github.com/ammarpe123-ai/ms-vpn-
 - Target branch: `main`
+- Import type: complete working-tree snapshot; original source commit history and other branches are not mirrored.
 
-## Important migration boundary
+## Public-release hygiene
 
-This is a complete file snapshot of the selected source branch, not a Git mirror. Original commit history and the distinct file contents of other source branches have not been recreated. The branch names and original head SHAs below are retained as an inventory for follow-up migration.
+- No real `.env` file, signing keystore, private key, or production token is included in this snapshot.
+- `backend/.env.example` contains placeholders only.
+- `.gitignore` excludes `.env`, `.env.*`, keystores, local properties, and secret directories.
+- Keep production credentials, customer subscription URLs, raw VPN configurations, and signing material out of this public repository.
 
-## Source branches
+## Verification boundary
 
-- `agent/stage2-stage3-hardening-20261213` — `e16bb7d0feb6d56a5656630a358546391b876611`
-- `ci/recovery-20261208` — `9ccdb8a5ce54857eb540302471190da2fa3b92cf`
-- `development/vpn-engine-foundation` — `971139d562af1d9c102f81ef231ea91008a0ee00`
-- `fix/ci-recovery-20261208` — `26b1cd75e7489b40bb8932332617e2482d8e5293`
-- `fix/dns-resolve-egress-20261208` — `1f39a7e0be20cbc2f6c2e7eac19c573fbb944886`
-- `fix/recovery-final-20261208` — `f15633fb22d0a0e92a3832a2463def93bfbbeb84`
-- `fix/vpn-connect-reliability` — `9b4c88e29e7f9a7ef4d5e1a8c08f97b83d78451d`
-- `main` — `fe13cb611fe864f80a650c52d9703e9bb246a93c`
-- `mas/fix-connect-crash-20261206` — `66e10feec0789610db1f4247e75189cf2ea0fa5a`
-- `rebuild/phase-0-vpn-core` — `fe13cb611fe864f80a650c52d9703e9bb246a93c`
-
-Original private repository has not been modified.
+The snapshot records source code and tests. It does not claim that a real VPN tunnel, proxy egress, DNS leak behavior, or production backend has been verified on a physical device. See `README.md` for current implementation status and limitations.

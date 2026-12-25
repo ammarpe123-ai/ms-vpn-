@@ -1,16 +1,31 @@
 services:
   api:
     build: .
+    init: true
     ports:
       - "8000:8000"
     environment:
       DATABASE_PATH: /srv/data/customer_vpn.sqlite3
+      # Bootstrap OWNER credential. Provision per-customer tokens through
+      # POST /v1/admin/tokens, then leave ADMIN_TOKEN/USER_TOKEN unset.
       OWNER_TOKEN: ${OWNER_TOKEN:?set OWNER_TOKEN}
-      ADMIN_TOKEN: ${ADMIN_TOKEN:?set ADMIN_TOKEN}
-      USER_TOKEN: ${USER_TOKEN:?set USER_TOKEN}
+      ADMIN_TOKEN: ${ADMIN_TOKEN:-}
+      USER_TOKEN: ${USER_TOKEN:-}
       USER_TOKENS_JSON: ${USER_TOKENS_JSON:-}
+      RATE_LIMIT_PER_MINUTE: ${RATE_LIMIT_PER_MINUTE:-1200}
+      TRUSTED_PROXY_HOPS: ${TRUSTED_PROXY_HOPS:-0}
     volumes:
       - vpn_data:/srv/data
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
     restart: unless-stopped
+    stop_grace_period: 15s
+
 volumes:
   vpn_data:

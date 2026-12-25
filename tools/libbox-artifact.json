@@ -1,0 +1,20 @@
+{
+  "component": "com.github.singbox-android:libbox:1.14.4",
+  "type": "aar",
+  "sha256": "d2685924a657705beda44e94c6dc499e781df1ad20d65474e3591ec2f8b96465",
+  "nativeLibraries": {
+    "arm64-v8a": "f925f21c802085f67ea1cfbc35b1622a0ee4a11f9cac810fbfa02d5e9e50f6b7",
+    "armeabi-v7a": "5ab865c9ea8e80572edc6696d6a999e693d19dc565fad1437772e80ff805df8e",
+    "x86": "06567938a6ef4dd96381a0f8bc009d841c28fc84cf51eca1fe2f600813b90198",
+    "x86_64": "3c6ce8830005a36a602c3e3cc66ea7d2b1fa12f474d3c86b24341b8bf64f3dad"
+  },
+  "provenance": {
+    "repository": "https://github.com/singbox-android/libbox",
+    "tag": "1.14.4",
+    "commit": "cbfa33b656dd21754a1f57b5b16435051f77a8b2",
+    "upstream": "sing-box 1.14.4",
+    "jitpackBuild": true,
+    "reproducible": false,
+    "notes": "JitPack metadata records tag 1.14.4 and commit cbfa33b. The POM has no SCM or build recipe. Hash pinning detects artifact substitution; it does not prove a reproducible build."
+  }
+}

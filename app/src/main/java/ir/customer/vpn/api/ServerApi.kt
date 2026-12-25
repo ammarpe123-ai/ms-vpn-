@@ -8,20 +8,9 @@ import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 
+class ApiHttpException(val statusCode: Int) : IllegalStateException("درخواست به سرور ناموفق بود (HTTP $statusCode).")
+
 data class TrialSession(val sessionId: String, val remainingSeconds: Long)
-
-/**
- * Carries the HTTP status so the tunnel can react to an authoritative server
- * rejection immediately instead of treating it as a transient network failure.
- */
-class ApiException(val statusCode: Int, message: String) : IllegalStateException(message) {
-    /** 401/403 mean the credential or entitlement is no longer valid. */
-    val isAuthorizationFailure: Boolean get() = statusCode == 401 || statusCode == 403
-
-    /** The session is gone or no longer authorized; retrying cannot recover it. */
-    val isTerminalSessionFailure: Boolean
-        get() = statusCode == 401 || statusCode == 403 || statusCode == 404
-}
 
 data class TrialStatus(val active: Boolean, val remainingSeconds: Long)
 
@@ -34,30 +23,47 @@ data class VpnServer(
     val enabled: Boolean
 )
 
+data class AccountStatus(
+    val subscriptionActive: Boolean,
+    val subscriptionExpiresAt: Long?,
+    val freeSecondsRemaining: Long,
+    val freeLimitSeconds: Long,
+    val activeSession: Boolean,
+    val remainingSeconds: Long,
+    val serverTime: Long
+)
+
 class ServerApi(
     private val baseUrl: String,
     private val bearerToken: String,
     private val connectTimeoutMs: Int = 10_000,
     private val readTimeoutMs: Int = 15_000
 ) {
+    init {
+        require(connectTimeoutMs > 0) { "مهلت اتصال باید مثبت باشد." }
+        require(readTimeoutMs > 0) { "مهلت دریافت باید مثبت باشد." }
+    }
+
     suspend fun listServers(): List<VpnServer> = withContext(Dispatchers.IO) {
         val body = request("/v1/servers")
         parseServerList(body)
     }
 
-    suspend fun startSession(): TrialSession = withContext(Dispatchers.IO) {
-        val body = request("/v1/sessions/start", method = "POST")
+    suspend fun startSession(serverId: Int? = null): TrialSession = withContext(Dispatchers.IO) {
+        require(serverId == null || serverId > 0) { "شناسه سرور نامعتبر است." }
+        val path = serverId?.let { "/v1/sessions/start?server_id=$it" } ?: "/v1/sessions/start"
+        val body = request(path, method = "POST")
         parseTrialSession(body)
     }
 
     suspend fun heartbeat(sessionId: String): TrialStatus = withContext(Dispatchers.IO) {
-        require(sessionId.matches(Regex("[a-fA-F0-9]{32,128}"))) { "شناسه نشست نامعتبر است." }
+        require(isValidSessionId(sessionId)) { "شناسه نشست نامعتبر است." }
         val body = request("/v1/sessions/$sessionId/heartbeat", method = "POST")
         parseTrialStatus(body)
     }
 
     suspend fun stopSession(sessionId: String) = withContext(Dispatchers.IO) {
-        require(sessionId.matches(Regex("[a-fA-F0-9]{32,128}"))) { "شناسه نشست نامعتبر است." }
+        require(isValidSessionId(sessionId)) { "شناسه نشست نامعتبر است." }
         request("/v1/sessions/$sessionId/stop", method = "POST")
         Unit
     }
@@ -68,6 +74,18 @@ class ServerApi(
         JSONObject(body).optString("config").takeIf { it.isNotBlank() }
             ?: throw IllegalStateException("پیکربندی سرور خالی است.")
     }
+
+    suspend fun fetchAccountStatus(): AccountStatus = withContext(Dispatchers.IO) {
+        parseAccountStatus(request("/v1/account/status"))
+    }
+
+    /**
+     * Runs the bounded reachability probe against this API's own base URL and
+     * credential. See [ConnectivityProbe] for exactly what a success does and does
+     * not prove.
+     */
+    suspend fun probeReachability(): Boolean =
+        ConnectivityProbe(baseUrl, bearerToken).probe() == ConnectivityProbe.Outcome.REACHABLE
 
     private fun request(path: String, method: String = "GET"): String {
         val normalized = validateBaseUrl(baseUrl)
@@ -98,11 +116,9 @@ class ServerApi(
                 String(output.toByteArray(), Charsets.UTF_8)
             }.orEmpty()
             if (status !in 200..299) {
-                val detail = runCatching { JSONObject(response).optString("detail") }.getOrNull()
-                throw ApiException(
-                    status,
-                    detail?.takeIf { it.isNotBlank() } ?: "خطای سرور: HTTP $status"
-                )
+                // Do not surface arbitrary backend error bodies: they may contain credentials,
+                // internal diagnostics, or user-controlled markup.
+                throw ApiHttpException(status)
             }
             return response
         } finally {
@@ -111,10 +127,17 @@ class ServerApi(
     }
 
     companion object {
+        private val SESSION_ID_PATTERN = Regex("(?:[A-Za-z0-9_-]{43}|[a-f0-9]{64})")
+
+        internal fun isValidSessionId(sessionId: String): Boolean =
+            SESSION_ID_PATTERN.matches(sessionId)
+
         private const val MAX_RESPONSE_BYTES = 2 * 1024 * 1024
+        private const val MAX_BASE_URL_CHARS = 2 * 1024
 
         internal fun validateBaseUrl(baseUrl: String): String {
             val normalized = baseUrl.trim().trimEnd('/')
+            require(normalized.length <= MAX_BASE_URL_CHARS) { "آدرس API بیش از حد طولانی است." }
             require(normalized.startsWith("https://", ignoreCase = true)) {
                 "آدرس API باید با HTTPS شروع شود."
             }
@@ -132,7 +155,7 @@ class ServerApi(
         internal fun parseTrialSession(json: String): TrialSession {
             val item = JSONObject(json)
             val id = item.getString("session_id")
-            require(id.matches(Regex("[a-fA-F0-9]{32,128}"))) { "شناسه نشست نامعتبر است." }
+            require(isValidSessionId(id)) { "شناسه نشست نامعتبر است." }
             val remaining = item.getLong("remaining_seconds")
             require(remaining in 1..5400) { "زمان باقی‌مانده نامعتبر است." }
             return TrialSession(id, remaining)
@@ -143,6 +166,33 @@ class ServerApi(
             val remaining = item.getLong("remaining_seconds")
             require(remaining in 0..5400) { "زمان باقی‌مانده نامعتبر است." }
             return TrialStatus(item.getBoolean("active"), remaining)
+        }
+
+        internal fun parseAccountStatus(json: String): AccountStatus {
+            val item = JSONObject(json)
+            val limit = item.getLong("free_limit_seconds")
+            val freeRemaining = item.getLong("free_seconds_remaining")
+            val remaining = item.getLong("remaining_seconds")
+            val serverTime = item.getLong("server_time")
+            val expiresAt = if (item.isNull("subscription_expires_at")) {
+                null
+            } else {
+                item.getLong("subscription_expires_at")
+            }
+            require(limit in 1..86_400) { "سقف زمان رایگان نامعتبر است." }
+            require(freeRemaining in 0..limit) { "زمان رایگان باقی‌مانده نامعتبر است." }
+            require(remaining in 0..limit) { "زمان باقی‌مانده نشست نامعتبر است." }
+            require(serverTime > 0) { "زمان سرور نامعتبر است." }
+            require(expiresAt == null || expiresAt > 0) { "تاریخ پایان اشتراک نامعتبر است." }
+            return AccountStatus(
+                subscriptionActive = item.getBoolean("subscription_active"),
+                subscriptionExpiresAt = expiresAt,
+                freeSecondsRemaining = freeRemaining,
+                freeLimitSeconds = limit,
+                activeSession = item.getBoolean("active_session"),
+                remainingSeconds = remaining,
+                serverTime = serverTime
+            )
         }
 
         internal fun parseServerList(json: String): List<VpnServer> {
