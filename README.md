@@ -105,6 +105,8 @@ testing and never publish the unsigned release APK.
   a libbox `CommandServer`/`PlatformInterface`, TUN creation from `TunOptions`,
   default-interface monitoring, socket protection for outbound dials, signature-protected
   status broadcasts, and teardown on timeout, disconnect, revoke, and destroy.
+- On Android 13+ the app requests notification permission so the foreground VPN
+  notification is visible. Denying it hides the notification but does not disable the tunnel.
 - A libbox start that returns after the deadline is never adopted. A success without an
   observed Android TUN is a failure. Both facts are required before tunnel-established.
 - The Compose UI has four primary destinations: Home, Servers, Subscription, and Account.
@@ -276,9 +278,9 @@ APK SHA-256 (debug, installable for testing):
 
 | ABI | SHA-256 |
 | --- | --- |
-| arm64-v8a | `eddc483e52cd1bba97943987534b01637894842594c6e229e730ed49a0802373` |
-| armeabi-v7a | `f310bd90d55fcf8e592b48d5745ee0b6b26c0780a50ff5a079c8ddf4d52cecf9` |
-| x86_64 | `810cbf67d951b435bec0dc10df8a108cb6018bb95edd9f5c325af7c0668a2627` |
+| arm64-v8a | `e08800cc37e47f547175935bd785031c81dbaa5675f06712a8b1240136063c09` |
+| armeabi-v7a | `238e62486ee806252fcdeee75f96f6026ceb7f0a1cba60f80253a957f5718f84` |
+| x86_64 | `e80b3047d96bcb7a15ee07cf4ef0a816a11587d7c61755cce5275e6907e358df` |
 
 Instrumentation APK: `80641a59923cf6b4b0843422e537a2dbb7a7b25465c5107735686197d6961ab2`.
 
@@ -286,9 +288,9 @@ APK SHA-256 (release, **unsigned**):
 
 | ABI | SHA-256 |
 | --- | --- |
-| arm64-v8a | `bc82f76c7ce4a2bba52986cd26de298647d0783a449f8745455a4bcd1cc735d8` |
-| armeabi-v7a | `54e3283b5044bfc223dcc9710b9f7e655151ec5cb8047a4ee076abe2ca6f3afe` |
-| x86_64 | `690681a670c360720ad7c258dbfbbe7ade9f838f040256dc837cc7c050cd66c0` |
+| arm64-v8a | `1371c75efd25cdbeafc31f27749cfdf33dd5abf8f62a495b2dec1f6cf3d50192` |
+| armeabi-v7a | `5a0ca8870bc20b0a76225a6f47d3110dee942ef3a94ad2303c7a3ec34bf43107` |
+| x86_64 | `36657af0c03f89ba40342dc1826399c64041deba1b97a8a9dcb2552517e4076b` |
 
 The debug APK is signed with the local Android Debug certificate (`CN=Android Debug`,
 SHA-256 `f11c4d0b3e2e802d9df839a2018a44390d084b7d202ac836ace16bcbdfe6f121`; the

@@ -1,14 +1,17 @@
 package ir.customer.vpn
 
+import android.Manifest
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.net.VpnService
+import android.os.Build
 import android.os.Bundle
 import android.util.Log
 import android.widget.Toast
@@ -108,6 +111,7 @@ private enum class AppDestination(val label: String) {
 class MainActivity : ComponentActivity() {
     private lateinit var viewModel: VpnViewModel
     private lateinit var vpnPermissionLauncher: ActivityResultLauncher<Intent>
+    private lateinit var notificationPermissionLauncher: ActivityResultLauncher<String>
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private val physicalNetworks = mutableSetOf<Network>()
 
@@ -132,6 +136,16 @@ class MainActivity : ComponentActivity() {
             null,
             ContextCompat.RECEIVER_NOT_EXPORTED
         )
+        notificationPermissionLauncher = registerForActivityResult(
+            ActivityResultContracts.RequestPermission()
+        ) { }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            // Without this the foreground VPN notification is hidden on Android 13+.
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
         vpnPermissionLauncher = registerForActivityResult(
             ActivityResultContracts.StartActivityForResult()
         ) { result ->
