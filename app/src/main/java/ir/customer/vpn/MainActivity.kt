@@ -84,7 +84,6 @@ import ir.customer.vpn.tunnel.CustomerVpnService
 import ir.customer.vpn.tunnel.VpnConnectionState
 import ir.customer.vpn.tunnel.VpnStatus
 import ir.customer.vpn.tunnel.VpnStatusStore
-import ir.customer.vpn.tunnel.displayLabel
 import ir.customer.vpn.ui.VpnViewModel
 import java.time.Instant
 import java.time.ZoneId

@@ -11,6 +11,7 @@ enum class VpnFailureCode(val state: String) {
     TUN_ESTABLISH_FAILED("tun_failed"),
     STARTUP_TIMEOUT("startup_timeout"),
     NETWORK_UNAVAILABLE("network_error"),
+    SESSION_UNVERIFIED("session_unverified"),
     UNKNOWN("failed"),
 }
 
@@ -25,6 +26,7 @@ object VpnFailures {
         VpnFailureCode.TUN_ESTABLISH_FAILED -> "رابط TUN اندروید ساخته نشد."
         VpnFailureCode.STARTUP_TIMEOUT -> "راه‌اندازی هسته VPN در مهلت مقرر کامل نشد."
         VpnFailureCode.NETWORK_UNAVAILABLE -> "شبکه اینترنت در دسترس نیست."
+        VpnFailureCode.SESSION_UNVERIFIED -> "نشست حساب تأیید نشد؛ اشتراک یا سهمیه رایگان را بررسی کن."
         VpnFailureCode.UNKNOWN -> "راه‌اندازی VPN ناموفق بود."
     }
 

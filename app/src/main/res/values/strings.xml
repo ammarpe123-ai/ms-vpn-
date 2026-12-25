@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="vpn_notification_channel">وضعیت اتصال MS VPN</string>
+    <string name="vpn_notification_title">MS VPN</string>
+    <string name="vpn_notification_connecting">در حال راه‌اندازی تونل…</string>
+    <string name="vpn_notification_established">تونل برقرار است (ترافیک تأیید نشده)</string>
+    <string name="vpn_notification_failed">اتصال ناموفق بود</string>
+    <string name="vpn_notification_disconnected">اتصال قطع شد</string>
+    <string name="vpn_notification_disconnecting">در حال قطع اتصال…</string>
+
+    <string name="vpn_message_connecting">در حال اعتبارسنجی پیکربندی و ساخت رابط TUN…</string>
+    <string name="vpn_message_established_unverified">تونل برقرار است، اما عبور واقعی ترافیک تأیید نشده است.</string>
+    <string name="vpn_message_api_reachable">API قابل دسترسی است، اما عبور ترافیک از پروکسی تأیید نشده است.</string>
+    <string name="vpn_message_api_unreachable">تونل برقرار است، اما API در دسترس نیست و عبور ترافیک تأیید نشده است.</string>
+    <string name="vpn_message_disconnected">اتصال قطع شد.</string>
+</resources>
