@@ -148,55 +148,8 @@ jobs:
             echo "disk.dataPartition.size=4096M" >> "$HOME/.android/avd/test.avd/config.ini"
             echo "hw.ramSize=4096" >> "$HOME/.android/avd/test.avd/config.ini"
           disable-animations: true
-          script: |
-            set +e
-            adb wait-for-device
-            # sys.boot_completed can be set before system_server has registered the
-            # PackageManager binder. Installing in that window fails with
-            # "cmd: Can't find service: package" and executes 0 tests, which is an
-            # infrastructure failure, not a passing native test.
-            wait_for_package_manager() {
-              echo "Waiting for the PackageManager service..."
-              for attempt in $(seq 1 60); do
-                if adb shell service check package 2>/dev/null | grep -q "Service package: found" \
-                  && adb shell pm path android >/dev/null 2>&1 \
-                  && adb shell cmd package list packages >/dev/null 2>&1; then
-                  echo "PackageManager ready after $attempt checks."
-                  return 0
-                fi
-                sleep 5
-              done
-              echo "PackageManager never became ready." >&2
-              return 1
-            }
-            wait_for_package_manager || exit 1
-            ./gradlew --no-daemon :app:connectedDebugAndroidTest -PtestAbi=$TEST_ABI
-            status=$?
-            if [ $status -ne 0 ]; then
-              echo "First connected-test attempt failed; re-checking PackageManager and retrying once."
-              wait_for_package_manager || exit 1
-              ./gradlew --no-daemon :app:connectedDebugAndroidTest -PtestAbi=$TEST_ABI
-              status=$?
-            fi
-            # Treat "install succeeded but zero tests ran" as a failure.
-            if [ $status -eq 0 ]; then
-              python3 - <<'PY'
-            import glob
-            import sys
-            import xml.etree.ElementTree as ET
-            total = 0
-            for path in glob.glob('app/build/outputs/androidTest-results/**/*.xml', recursive=True):
-                try:
-                    root = ET.parse(path).getroot()
-                except Exception:
-                    continue
-                total += int(root.get('tests', 0))
-            print(f"Instrumentation tests executed: {total}")
-            sys.exit(0 if total > 0 else 1)
-            PY
-              status=$?
-            fi
-            exit $status
+          # A single line: the action runs each newline-separated line in its own shell.
+          script: bash scripts/ci/run-android-connected-tests.sh
 
   backend-tests:
     name: Backend API tests
