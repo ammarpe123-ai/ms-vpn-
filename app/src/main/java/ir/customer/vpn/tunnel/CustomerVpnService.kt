@@ -30,6 +30,7 @@ import io.nekohasekai.libbox.LocalDNSTransport
 import io.nekohasekai.libbox.NeighborUpdateListener
 import io.nekohasekai.libbox.NetworkInterfaceIterator
 import io.nekohasekai.libbox.Notification
+import io.nekohasekai.libbox.OverrideOptions
 import io.nekohasekai.libbox.PlatformInterface
 import io.nekohasekai.libbox.PlatformUser
 import io.nekohasekai.libbox.RoutePrefix
@@ -320,7 +321,9 @@ class CustomerVpnService : VpnService(), PlatformInterface {
                 abortCore()
                 return
             }
-            server.startOrReloadService(config, null)
+            // libbox 1.14.4 dereferences this OverrideOptions pointer in Go. Passing null
+            // aborts the process with a nil-pointer panic, so it must never be null.
+            server.startOrReloadService(config, OverrideOptions())
             nativeSucceeded = true
             if (!tunEstablished) failure = VpnFailureCode.TUN_ESTABLISH_FAILED
         } catch (cancelled: CancellationException) {
