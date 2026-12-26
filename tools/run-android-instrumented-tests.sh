@@ -30,11 +30,29 @@ run_tests() {
   ./gradlew --no-daemon :app:connectedDebugAndroidTest
 }
 
+capture_diagnostics() {
+  mkdir -p app/build/outputs
+  adb logcat -d -b crash -v threadtime > app/build/outputs/crash-buffer.txt 2>/dev/null || true
+  adb logcat -d -v threadtime > app/build/outputs/logcat.txt 2>/dev/null || true
+  adb shell dumpsys dropbox --print 2>/dev/null | tail -c 400000 > app/build/outputs/dropbox.txt || true
+  adb root >/dev/null 2>&1 || true
+  sleep 2
+  adb shell 'f=$(ls -t /data/tombstones/tombstone_* 2>/dev/null | head -n 1); [ -n "$f" ] && cat "$f"' \
+    > app/build/outputs/tombstone.txt 2>/dev/null || true
+}
+
+adb logcat -c || true
 # Retry once on a transient emulator/package-manager failure. The same tests run
 # both times, so a genuine test failure still fails the job.
 if ! run_tests; then
+  capture_diagnostics
   echo "first connected-test attempt failed; re-checking emulator and retrying once" >&2
   adb wait-for-device || true
   wait_for_package_manager 60 || true
-  run_tests
+  adb logcat -c || true
+  if ! run_tests; then
+    capture_diagnostics
+    exit 1
+  fi
 fi
+capture_diagnostics
