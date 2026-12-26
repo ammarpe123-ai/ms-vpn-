@@ -132,15 +132,42 @@ jobs:
           arch: x86_64
           target: default
           emulator-boot-timeout: 900
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -wipe-data -memory 2048 -cores 2
+          # Hosted runners have no KVM, so this boots under TCG. Give the guest enough
+          # RAM to survive the 100 MB split-APK install and avoid the system_server
+          # package-service crash seen with 2 GB.
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -wipe-data -memory 4096 -cores 4
           pre-emulator-launch-script: |
             sudo rm -rf /usr/share/dotnet /usr/local/share/boost /opt/hostedtoolcache/CodeQL
             sudo rm -rf /usr/local/lib/android/sdk/ndk /usr/local/lib/android/sdk/cmake
             df -h "$HOME"
-            echo "disk.dataPartition.size=2048M" >> "$HOME/.android/avd/test.avd/config.ini"
-            echo "hw.ramSize=2048" >> "$HOME/.android/avd/test.avd/config.ini"
+            echo "disk.dataPartition.size=4096M" >> "$HOME/.android/avd/test.avd/config.ini"
+            echo "hw.ramSize=4096" >> "$HOME/.android/avd/test.avd/config.ini"
+            echo "vm.heapSize=512" >> "$HOME/.android/avd/test.avd/config.ini"
           disable-animations: true
-          script: ./gradlew --no-daemon :app:connectedDebugAndroidTest
+          script: |
+            # sys.boot_completed can be true while system_server is still (re)starting
+            # under software emulation. Installing before the package service is ready
+            # fails with "cmd: Can't find service: package" and runs zero tests.
+            adb wait-for-device
+            for i in $(seq 1 90); do
+              if adb shell service check package 2>/dev/null | grep -q found \
+                && adb shell pm path android >/dev/null 2>&1; then
+                break
+              fi
+              sleep 2
+            done
+            adb shell service check package
+            # Retry once on a transient emulator/package-manager failure. The same tests
+            # run both times, so a genuine failure still fails the job.
+            if ./gradlew --no-daemon :app:connectedDebugAndroidTest; then
+              exit 0
+            fi
+            adb wait-for-device || true
+            for i in $(seq 1 60); do
+              adb shell pm path android >/dev/null 2>&1 && break
+              sleep 2
+            done
+            ./gradlew --no-daemon :app:connectedDebugAndroidTest
 
   backend-tests:
     name: Backend API tests
