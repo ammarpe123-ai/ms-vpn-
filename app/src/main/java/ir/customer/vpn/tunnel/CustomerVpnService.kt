@@ -808,7 +808,7 @@ class CustomerVpnService : VpnService(), PlatformInterface {
                 item.name = name
                 item.addresses = StringListIterator(
                     javaInterface.interfaceAddresses.mapNotNull { entry ->
-                        entry.address?.hostAddress?.let { "${it}/${entry.networkPrefixLength}" }
+                        entry.address?.let { it.interfacePrefix(entry.networkPrefixLength.toInt()) }
                     },
                 )
                 if (capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
@@ -824,12 +824,12 @@ class CustomerVpnService : VpnService(), PlatformInterface {
                     else -> Libbox.InterfaceTypeOther
                 }
                 item.dnsServer = StringListIterator(
-                    link.dnsServers.mapNotNull { it.hostAddress },
+                    link.dnsServers.map { it.unscopedHostAddress() },
                 )
                 item.gateway = StringListIterator(
                     link.routes
                         .filter { it.destination.prefixLength == 0 }
-                        .mapNotNull { it.gateway?.hostAddress },
+                        .mapNotNull { it.gateway?.unscopedHostAddress() },
                 )
                 item.metered = !capabilities.hasCapability(
                     NetworkCapabilities.NET_CAPABILITY_NOT_METERED,
