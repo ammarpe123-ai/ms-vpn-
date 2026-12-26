@@ -18,11 +18,18 @@ android {
     }
 
     // Produce device-specific APKs instead of one oversized universal package.
+    // CI may restrict the build to a single ABI (`-PtestAbi=x86_64`) so the emulator
+    // installs one small, deterministic APK instead of a multi-ABI package.
+    val testAbi: String? = providers.gradleProperty("testAbi").orNull
     splits {
         abi {
             isEnable = true
             reset()
-            include("arm64-v8a", "armeabi-v7a", "x86_64")
+            if (testAbi.isNullOrBlank()) {
+                include("arm64-v8a", "armeabi-v7a", "x86_64")
+            } else {
+                include(testAbi)
+            }
             isUniversalApk = false
         }
     }

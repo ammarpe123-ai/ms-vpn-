@@ -30,6 +30,7 @@ import io.nekohasekai.libbox.LocalDNSTransport
 import io.nekohasekai.libbox.NeighborUpdateListener
 import io.nekohasekai.libbox.NetworkInterfaceIterator
 import io.nekohasekai.libbox.Notification
+import io.nekohasekai.libbox.OverrideOptions
 import io.nekohasekai.libbox.PlatformInterface
 import io.nekohasekai.libbox.PlatformUser
 import io.nekohasekai.libbox.RoutePrefix
@@ -50,6 +51,7 @@ import java.net.InetSocketAddress
 import java.net.NetworkInterface as JavaNetworkInterface
 import java.util.Collections
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -112,7 +114,11 @@ class CustomerVpnService : VpnService(), PlatformInterface {
         private var libboxInitialized = false
     }
 
-    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val serviceScope = CoroutineScope(
+        SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, error ->
+            handleUncaughtServiceError(error)
+        },
+    )
     private val lock = Any()
 
     private var generation = 0L
@@ -320,15 +326,20 @@ class CustomerVpnService : VpnService(), PlatformInterface {
                 abortCore()
                 return
             }
-            server.startOrReloadService(config, null)
+            // The second argument is a required *OverrideOptions on the Go side: libbox
+            // dereferences it unconditionally, so passing null triggers a nil-pointer
+            // panic (SIGABRT) that kills the app process. An empty options object is the
+            // documented "no overrides" value.
+            server.startOrReloadService(config, OverrideOptions())
             nativeSucceeded = true
             if (!tunEstablished) failure = VpnFailureCode.TUN_ESTABLISH_FAILED
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (error: Exception) {
+        } catch (error: Throwable) {
+            if (FatalErrorPolicy.mustPropagate(error)) throw error
             failure = EngineMessageClassifier.classify(error.message)
                 ?: VpnFailureCode.CORE_START_FAILED
-            Log.w(TAG, "Core start failed: ${VpnFailures.message(failure)}")
+            Log.w(TAG, "Core start failed (${error.javaClass.simpleName}): ${VpnFailures.message(failure)}")
         }
 
         val decision = synchronized(lock) {
@@ -364,23 +375,17 @@ class CustomerVpnService : VpnService(), PlatformInterface {
         }
     }
 
-    private fun validateConfig(config: String): Boolean = try {
+    private fun validateConfig(config: String): Boolean = runCatchingFatal {
         Libbox.checkConfig(config)
         require(Libbox.hasTunInbound(config)) { "missing tun inbound" }
         SingBoxConfigSecurityValidator.requireEncryptedTunnel(config)
         SingBoxConfigSecurityValidator.requireSecureDns(config)
-        true
-    } catch (cancelled: CancellationException) {
-        throw cancelled
-    } catch (_: Exception) {
-        // Validation errors are never echoed: they may quote config material.
-        false
-    }
+    }.isSuccess
 
     private fun ensureLibboxReady(): Boolean {
         synchronized(CustomerVpnService::class.java) {
             if (libboxInitialized) return true
-            return try {
+            return runCatchingFatal {
                 Libbox.setup(SetupOptions().apply {
                     basePath = filesDir.absolutePath
                     workingPath = filesDir.absolutePath
@@ -388,10 +393,7 @@ class CustomerVpnService : VpnService(), PlatformInterface {
                     debug = false
                 })
                 libboxInitialized = true
-                true
-            } catch (_: Exception) {
-                false
-            }
+            }.isSuccess
         }
     }
 
@@ -588,12 +590,36 @@ class CustomerVpnService : VpnService(), PlatformInterface {
         token?.let { CoreGate.processWide.release(it) }
     }
 
+    /**
+     * Safety net for any throwable that escapes a [serviceScope] coroutine. The service
+     * shares the app process, so an uncaught failure here would otherwise reach the
+     * process-wide handler and terminate the UI. It fails the tunnel closed instead.
+     */
+    private fun handleUncaughtServiceError(error: Throwable) {
+        if (error is CancellationException) return
+        Log.e(
+            TAG,
+            "Uncaught VPN service error (${error.javaClass.name}): ${VpnFailures.sanitize(error.message)}",
+        )
+        runCatching {
+            val currentGeneration = synchronized(lock) { generation }
+            synchronized(lock) {
+                attempt?.cancel()
+                attempt = null
+            }
+            publishTerminalOnce(currentGeneration, STATE_FAILED, VpnFailureCode.CORE_START_FAILED)
+        }
+        runCatching { stopServiceInstance() }
+    }
+
     private fun stopServiceInstance() {
         abortCore()
         serviceScope.launch {
-            withContext(Dispatchers.Main) {
-                ServiceCompat.stopForeground(this@CustomerVpnService, ServiceCompat.STOP_FOREGROUND_REMOVE)
-                stopSelf()
+            runCatching {
+                withContext(Dispatchers.Main) {
+                    ServiceCompat.stopForeground(this@CustomerVpnService, ServiceCompat.STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                }
             }
         }
     }
@@ -805,7 +831,11 @@ class CustomerVpnService : VpnService(), PlatformInterface {
                 item.name = name
                 item.addresses = StringListIterator(
                     javaInterface.interfaceAddresses.mapNotNull { entry ->
-                        entry.address?.hostAddress?.let { "${it}/${entry.networkPrefixLength}" }
+                        // libbox parses these with netip.MustParsePrefix, which panics on an
+                        // IPv6 zone id (for example "fe80::1%wlan0/64"). Strip the scope.
+                        entry.address?.hostAddress?.let {
+                            InterfaceAddressFormat.cidr(it, entry.networkPrefixLength.toInt())
+                        }
                     },
                 )
                 if (capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
@@ -821,12 +851,12 @@ class CustomerVpnService : VpnService(), PlatformInterface {
                     else -> Libbox.InterfaceTypeOther
                 }
                 item.dnsServer = StringListIterator(
-                    link.dnsServers.mapNotNull { it.hostAddress },
+                    link.dnsServers.mapNotNull { it.hostAddress?.let(InterfaceAddressFormat::stripZone) },
                 )
                 item.gateway = StringListIterator(
                     link.routes
                         .filter { it.destination.prefixLength == 0 }
-                        .mapNotNull { it.gateway?.hostAddress },
+                        .mapNotNull { it.gateway?.hostAddress?.let(InterfaceAddressFormat::stripZone) },
                 )
                 item.metered = !capabilities.hasCapability(
                     NetworkCapabilities.NET_CAPABILITY_NOT_METERED,
@@ -1019,13 +1049,15 @@ class CustomerVpnService : VpnService(), PlatformInterface {
         }
     }
 
-    private fun RoutePrefixIterator.toRoutePrefixes(): List<RoutePrefix> {
+    private fun RoutePrefixIterator?.toRoutePrefixes(): List<RoutePrefix> {
+        if (this == null) return emptyList()
         val result = ArrayList<RoutePrefix>()
         while (hasNext()) result.add(next())
         return result
     }
 
-    private fun StringIterator.toStrings(): List<String> {
+    private fun StringIterator?.toStrings(): List<String> {
+        if (this == null) return emptyList()
         val result = ArrayList<String>()
         while (hasNext()) result.add(next())
         return result
